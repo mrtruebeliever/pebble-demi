@@ -155,19 +155,19 @@ static void clear_music_art(void) {
 
 // Builds a bitmap from a 4-bit palettised image as the plugin API sends it:
 // rows of ceil(w / 2) bytes, and a palette of GColor8 bytes. NULL when the
-// tuples are missing, malformed or larger than max, and always on a watch
+// data is missing, malformed or larger than max, and always on a watch
 // without colour (the phone doesn't send any there).
-static GBitmap *palette_bitmap(int w, int h, const Tuple *pal, const Tuple *px, int max) {
+static GBitmap *palette_bitmap(int w, int h, const uint8_t *pal, size_t pal_len,
+                               const uint8_t *px, size_t px_len, int max) {
 #if defined(PBL_COLOR)
   if (w <= 0 || h <= 0 || w > max || h > max || !pal || !px) return NULL;
-  if (pal->type != TUPLE_BYTE_ARRAY || px->type != TUPLE_BYTE_ARRAY) return NULL;
-  if (pal->length == 0 || pal->length > 16) return NULL;
+  if (pal_len == 0 || pal_len > 16) return NULL;
 
   // The bitmap keeps pointing at its palette, so it gets a copy of its own.
   uint8_t *palette = malloc(16);
   if (!palette) return NULL;
   memset(palette, 0, 16);
-  memcpy(palette, pal->value->data, pal->length);
+  memcpy(palette, pal, pal_len);
   GBitmap *bmp = gbitmap_create_blank_with_palette(GSize(w, h), GBitmapFormat4BitPalette,
                                                    (GColor *)palette, true);
   if (!bmp) {
@@ -182,13 +182,20 @@ static GBitmap *palette_bitmap(int w, int h, const Tuple *pal, const Tuple *px, 
   uint8_t *data = gbitmap_get_data(bmp);
   for (int row = 0; row < h; row++) {
     uint32_t off = (uint32_t)row * wire;
-    if (off + wire > px->length) break;
-    memcpy(data + row * stride, px->value->data + off, wire);
+    if (off + wire > px_len) break;
+    memcpy(data + row * stride, px + off, wire);
   }
   return bmp;
 #else
   return NULL;
 #endif
+}
+
+// The same from message tuples, which must be byte arrays.
+static GBitmap *tuple_bitmap(int w, int h, const Tuple *pal, const Tuple *px, int max) {
+  if (!pal || !px || pal->type != TUPLE_BYTE_ARRAY || px->type != TUPLE_BYTE_ARRAY) return NULL;
+  return palette_bitmap(w, h, (const uint8_t *)pal->value, pal->length,
+                        (const uint8_t *)px->value, px->length, max);
 }
 
 // The album art. A width of 0 means "no art".
@@ -197,9 +204,9 @@ static void set_music_art(DictionaryIterator *iter) {
   if (!tw) return;
   clear_music_art();
   Tuple *th = dict_find(iter, MESSAGE_KEY_MUSIC_ART_H);
-  s_music_art = palette_bitmap(tuple_int(tw), th ? tuple_int(th) : 0,
-                               dict_find(iter, MESSAGE_KEY_MUSIC_ART_PALETTE),
-                               dict_find(iter, MESSAGE_KEY_MUSIC_ART_PIXELS), MUSIC_ART_SIZE);
+  s_music_art = tuple_bitmap(tuple_int(tw), th ? tuple_int(th) : 0,
+                             dict_find(iter, MESSAGE_KEY_MUSIC_ART_PALETTE),
+                             dict_find(iter, MESSAGE_KEY_MUSIC_ART_PIXELS), MUSIC_ART_SIZE);
 }
 
 // Complication icons, one message per slot; a width of 0 clears the slot's.
@@ -208,6 +215,10 @@ static GBitmap *s_compl_icon[COMPL_COUNT];
 GBitmap *config_compl_icon(int slot) {
   return (slot >= 0 && slot < COMPL_COUNT) ? s_compl_icon[slot] : NULL;
 }
+
+// Stored as w, h, 16 palette bytes, then the packed pixels: an icon is shown
+// at once when the face comes back, before the phone has sent it again.
+#define ICON_BLOB_MAX (2 + 16 + (COMPL_ICON_SIZE + 1) / 2 * COMPL_ICON_SIZE)
 
 static void set_compl_icon(DictionaryIterator *iter) {
   Tuple *ts = dict_find(iter, MESSAGE_KEY_COMPL_ICON_SLOT);
@@ -220,9 +231,30 @@ static void set_compl_icon(DictionaryIterator *iter) {
     s_compl_icon[slot] = NULL;
   }
   Tuple *th = dict_find(iter, MESSAGE_KEY_COMPL_ICON_H);
-  s_compl_icon[slot] = palette_bitmap(tuple_int(tw), th ? tuple_int(th) : 0,
-                                      dict_find(iter, MESSAGE_KEY_COMPL_ICON_PALETTE),
-                                      dict_find(iter, MESSAGE_KEY_COMPL_ICON_PIXELS),
+  Tuple *pal = dict_find(iter, MESSAGE_KEY_COMPL_ICON_PALETTE);
+  Tuple *px = dict_find(iter, MESSAGE_KEY_COMPL_ICON_PIXELS);
+  int w = tuple_int(tw), h = th ? tuple_int(th) : 0;
+  s_compl_icon[slot] = tuple_bitmap(w, h, pal, px, COMPL_ICON_SIZE);
+  if (!s_compl_icon[slot]) {
+    persist_delete(PERSIST_COMPL_ICON_1 + slot);
+    return;
+  }
+  uint8_t blob[ICON_BLOB_MAX];
+  size_t px_len = (size_t)(w + 1) / 2 * h;
+  if (px->length < px_len) px_len = px->length;
+  memset(blob, 0, sizeof(blob));
+  blob[0] = w;
+  blob[1] = h;
+  memcpy(blob + 2, pal->value, pal->length);
+  memcpy(blob + 18, px->value, px_len);
+  persist_write_data(PERSIST_COMPL_ICON_1 + slot, blob, 18 + px_len);
+}
+
+static void load_compl_icon(int slot) {
+  uint8_t blob[ICON_BLOB_MAX];
+  int len = persist_read_data(PERSIST_COMPL_ICON_1 + slot, blob, sizeof(blob));
+  if (len <= 18) return;
+  s_compl_icon[slot] = palette_bitmap(blob[0], blob[1], blob + 2, 16, blob + 18, len - 18,
                                       COMPL_ICON_SIZE);
 }
 
@@ -301,7 +333,11 @@ void config_load(void) {
   for (int i = 0; i < COMPL_COUNT; i++) {
     s_config.compl_text[i][0] = 0;
     s_config.compl_label[i][0] = 0;
-    s_config.compl_detail[i][0] = 0;   // not stored: it comes with the next reading
+    s_config.compl_detail[i][0] = 0;
+    if (persist_exists(PERSIST_COMPL_DETAIL_1 + i)) {
+      persist_read_string(PERSIST_COMPL_DETAIL_1 + i, s_config.compl_detail[i], COMPL_TEXT_LEN);
+    }
+    if (persist_exists(PERSIST_COMPL_ICON_1 + i)) load_compl_icon(i);
     // A label says what a reading is, which stays true however old it gets.
     if (persist_exists(PERSIST_COMPL_LABEL_1 + i)) {
       persist_read_string(PERSIST_COMPL_LABEL_1 + i, s_config.compl_label[i], COMPL_TEXT_LEN);
@@ -684,7 +720,12 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
       compl_changed = true;
     }
     if ((t = dict_find(iter, detail_keys[i]))) {
-      copy_text(s_config.compl_detail[i], COMPL_TEXT_LEN, t);
+      char detail[COMPL_TEXT_LEN];
+      copy_text(detail, sizeof(detail), t);
+      if (strcmp(detail, s_config.compl_detail[i]) != 0) {
+        strcpy(s_config.compl_detail[i], detail);
+        persist_write_string(PERSIST_COMPL_DETAIL_1 + i, detail);
+      }
     }
     if ((t = dict_find(iter, label_keys[i]))) {
       char label[COMPL_TEXT_LEN];

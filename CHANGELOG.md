@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.11.0
+
+- **Complications by name.** The settings page shows what each complication is in the Pebble
+  app right now: *Complication 1 (Kimai: Elapsed)*, *Complication 2 (Phone: Battery level)*.
+- **Shake again to close.** A shake while a card is up closes it; the tile card stays eight
+  seconds otherwise (the song card keeps five).
+- **Pebble 2 Duo.** The tile card takes tiles 1–3 two to a row, and its lines show in black
+  and white.
+- **Pick in app.** A tile set to a complication with nothing chosen in the Pebble app says so,
+  instead of a bare dash.
+- A complication's icon and extra line are stored on the watch like its text, so they are there
+  at once when the face comes back.
+- Under the hood: one description per widget serves the bottom row and the tiles; the phone
+  code is split into modules (complications, music, shared helpers); `tools/emu_msg.py` sends
+  phone messages to the emulator for screenshots and tests.
+
 ## 1.10.0
 
 - **Tile card.** *Tap on the watch* has a fifth choice, *Card with tiles*: a shake squeezes the

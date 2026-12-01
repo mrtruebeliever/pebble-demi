@@ -92,12 +92,20 @@ The small font regex (`RAJDHANI_BOLD_20`, `[-0-9A-Za-z °%.k]`) **must** include
 ```
 package.json          # app config, messageKeys, resources (Pebble "pebble" block)
 src/c/demi.c          # watchface: layout, FCTX digits, PDC recolor, widgets
-src/c/config.h/.c     # Clay config keys + AppMessage handling
-src/pkjs/index.js     # phone JS: Open-Meteo fetch, WMO mapping, AppMessage
+                      #   (widget_view: one description per widget for the row
+                      #   and the tiles), the shake cards and the strip
+src/c/config.h/.c     # Clay config keys + AppMessage handling, persisted state
+src/pkjs/index.js     # phone JS: settings page, Open-Meteo + plugin weather,
+                      #   custom metrics
+src/pkjs/complications.js  # preferences/complications -> texts, labels, icons
+src/pkjs/music.js     # music/track -> the song and its album art
+src/pkjs/plugin_util.js    # send queue, Clay settings, reading -> text
 src/pkjs/config.json  # Clay configuration UI
 resources/fonts/      # Rajdhani TTF + compiled .ffont
 resources/icons/      # source .svg + compiled .pdc
-tools/                # ttf2svgfont.py, svg2pdc.py, pebble_image_routines.py
+tools/                # ttf2svgfont.py, svg2pdc.py, pebble_image_routines.py,
+                      #   emu_msg.py (phone messages to the emulator, for
+                      #   screenshots and testing the card), release.py
 ```
 
 ## Dependencies

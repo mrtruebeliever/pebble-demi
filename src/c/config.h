@@ -48,6 +48,8 @@
 #define PERSIST_CARD_MUSIC      48
 #define PERSIST_COMPL_KINDS     49  // COMPL_COUNT bytes, one COMPL_KIND_* each
 #define PERSIST_COMPL_LABEL_1   50  // 50..54: the name of each complication
+#define PERSIST_COMPL_DETAIL_1  55  // 55..59: its extra line
+#define PERSIST_COMPL_ICON_1    60  // 60..64: its icon, w, h, 16 palette bytes, pixels
 
 // Layout modes: hours above minutes with a horizontal bar between them, hours
 // beside minutes split by a vertical bar, or hours beside minutes framed by two
@@ -193,6 +195,10 @@
 
 // How long a tap reveal stays on screen.
 #define TAP_REVEAL_MS  5000
+// The tile card has more to read, so it stays longer; a shake once it is up
+// closes it, though not within the first moment (one shake is several taps).
+#define CARD_TILE_MS        8000
+#define CARD_CLOSE_GUARD_MS 1200
 
 // A goal of 0 means "use my own daily average" rather than a fixed target.
 #define GOAL_AVERAGE  0

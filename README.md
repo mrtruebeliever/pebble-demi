@@ -257,7 +257,7 @@ needs the optional **ReadMusic** permission, asked for the first time it is used
 
 With **Tap on the watch** set to **Card with tiles**, a shake turns the face into a single
 row at the top, hours and minutes either side of a vertical progress bar, and fills the rest
-of the screen with a card for five seconds:
+of the screen with a card for eight seconds (another shake closes it sooner):
 
 - **Tiles 1–3** form the bottom row.
 - The **top row** is the current song, with its album art, while one plays and **Current
@@ -270,7 +270,11 @@ event's name under its start time, the activity under a Kimai timer), with a sec
 as a third line when the source has one (the Kimai project), so one complication is enough
 per subject. Its icon is the plugin's own when it sends one (Demi asks for 20 × 20),
 else one of Demi's picked from the source's name. On the Round 2 the tiles shrink their font
-to fit the narrow bottom of the circle.
+to fit the narrow bottom of the circle; on the 2 Duo tiles 1–3 come two to a row.
+
+The settings page names each complication by what it is in the Pebble app right now
+(*Complication 1 (Kimai: Elapsed)*), and a tile set to a complication you haven't picked in
+the app says **Pick in app**.
 
 ![The tile card with a song on top](demi_tile_card.png)
 

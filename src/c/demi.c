@@ -105,6 +105,16 @@ static GColor col_track(void) {
   return theme_is_light() ? GColorLightGray : GColorDarkGray;
 }
 
+// Lines between the card's tiles: the track grey, which a black-and-white
+// screen can't show, so there the secondary text colour.
+static GColor col_sep(void) {
+#if defined(PBL_BW)
+  return col_fg2();
+#else
+  return col_track();
+#endif
+}
+
 // Rough perceived lightness, 0 (black) to 12 (white). Green is weighted double
 // because the eye reads it as much brighter than red or blue at the same value:
 // a plain channel sum calls yellow (3,3,0) and cyan (0,3,3) no lighter than
@@ -1036,88 +1046,124 @@ static bool next_alarm(char *buf, size_t len) {
   return true;
 }
 
-// Returns the pixel width a widget needs, or 0 for WIDGET_NONE / no content.
-// Mirrors the layout each draw_widget_* path produces so slots can be placed.
-static int widget_width(int type) {
+// Everything a widget shows besides the date's calendar box and the battery's
+// glyph, worked out in one place for the bottom row and the card's tiles.
+typedef struct {
+  GDrawCommandImage *icon;   // NULL: none
+  GColor icon_color;
+  char text[COMPL_TEXT_LEN];
+} WidgetView;
+
+// One of Demi's icons for a complication, by what the phone could tell it is
+// (no icon of its own from the plugin), each in the colour its widget uses.
+static GDrawCommandImage *compl_kind_icon(int kind, GColor *color) {
   DemiConfig *cfg = config_get();
+  *color = themed_accent(cfg->accent_color);
+  switch (kind) {
+    case COMPL_KIND_BATTERY:  return s_img_battery;
+    case COMPL_KIND_EVENT:    return s_img_alarm;
+    case COMPL_KIND_TIMER:    return s_img_duration;
+    case COMPL_KIND_WEATHER:  *color = ink(theme_is_light() ? GColorCobaltBlue : GColorCeleste);
+                              return s_img_partly;
+    case COMPL_KIND_STEPS:    return s_img_shoe;
+    case COMPL_KIND_HEART:    *color = ink(GColorRed); return s_img_heart;
+    case COMPL_KIND_CALORIES: return s_img_flame;
+    case COMPL_KIND_DISTANCE: return s_img_runner;
+    case COMPL_KIND_SUN:      *color = ink(theme_is_light() ? GColorWindsorTan : GColorChromeYellow);
+                              return s_img_sunrise;
+    default:                  return NULL;
+  }
+}
+
+// Fills v for a widget; false when it has nothing to show (no weather yet, no
+// alarm within a day, an empty complication), which claims no room in the row
+// and shows a dash in a tile. `tile`: complications get an icon too (the row
+// has no room for one).
+static bool widget_view(int type, bool tile, WidgetView *v) {
+  DemiConfig *cfg = config_get();
+  bool is_rise;
+  v->icon = NULL;
+  v->icon_color = col_fg2();
+  v->text[0] = 0;
   switch (type) {
-    case WIDGET_DATE: {
-      char da[3] = { s_day[0], s_day[1], 0 };
-      GSize daw = graphics_text_layout_get_content_size(da, s_font20, GRect(0, 0, 40, 22),
-                                                       GTextOverflowModeFill, GTextAlignmentLeft);
-      return daw.w + 5 + CAL_W;  // weekday + gap + calendar box
-    }
-    case WIDGET_WEATHER: {
-      // Nothing known yet (or the stored reading expired): claim no space rather
-      // than show a placeholder condition the watch cannot vouch for.
-      if (cfg->weather_temp == WEATHER_TEMP_NONE) return 0;
-      char ws[16];
-      snprintf(ws, sizeof(ws), "%d°", cfg->weather_temp);
-      GColor wc;
-      GDrawCommandImage *wi = weather_icon(cfg->weather_condition, &wc);
-      if (!wi) return 0;
-      GSize sz = gdraw_command_image_get_bounds_size(wi);
-      GSize vw = graphics_text_layout_get_content_size(ws, s_font20, GRect(0, 0, 60, 22),
-                                                       GTextOverflowModeFill, GTextAlignmentLeft);
-      return sz.w + 1 + vw.w;
-    }
-    case WIDGET_HEART: {
-      char hs[16];
-      if (s_hr > 0) snprintf(hs, sizeof(hs), "%d", s_hr);
-      else snprintf(hs, sizeof(hs), "--");
-      if (!s_img_heart) return 0;
-      GSize sz = gdraw_command_image_get_bounds_size(s_img_heart);
-      GSize vw = graphics_text_layout_get_content_size(hs, s_font20, GRect(0, 0, 60, 22),
-                                                       GTextOverflowModeFill, GTextAlignmentLeft);
-      return sz.w + 1 + vw.w;
-    }
-    case WIDGET_SUN: {
-      char ss[16];
-      bool is_rise;
-      // Mirrors the weather slot: nothing known yet means no space claimed,
-      // rather than a placeholder time the watch cannot vouch for.
-      if (!next_sun_event(ss, sizeof(ss), &is_rise)) return 0;
-      GDrawCommandImage *si = is_rise ? s_img_sunrise : s_img_sunset;
-      if (!si) return 0;
-      GSize sz = gdraw_command_image_get_bounds_size(si);
-      GSize vw = graphics_text_layout_get_content_size(ss, s_font20, GRect(0, 0, 60, 22),
-                                                       GTextOverflowModeFill, GTextAlignmentLeft);
-      return sz.w + 1 + vw.w;
-    }
-    case WIDGET_ALARM: {
-      char as[16];
-      if (!next_alarm(as, sizeof(as)) || !s_img_alarm) return 0;
-      GSize sz = gdraw_command_image_get_bounds_size(s_img_alarm);
-      GSize vw = graphics_text_layout_get_content_size(as, s_font20, GRect(0, 0, 60, 22),
-                                                       GTextOverflowModeFill, GTextAlignmentLeft);
-      return sz.w + 1 + vw.w;
-    }
-    case WIDGET_COMPL_1:
-    case WIDGET_COMPL_2:
-    case WIDGET_COMPL_3:
-    case WIDGET_COMPL_4:
-    case WIDGET_COMPL_5: {
-      // Nothing from the phone (yet) claims no space, like weather and sun.
-      const char *text = cfg->compl_text[type - WIDGET_COMPL_1];
-      if (!text[0]) return 0;
-      GSize vw = graphics_text_layout_get_content_size(text, s_font20, GRect(0, 0, 90, 22),
-                                                       GTextOverflowModeFill, GTextAlignmentLeft);
-      return vw.w;
-    }
-    case WIDGET_BATTERY: {
-      int w = BATT_BODY_W + BATT_NUB_W;
-      if (cfg->battery_pct) {
-        char bs[16];
-        snprintf(bs, sizeof(bs), "%d%%", s_batt_pct);
-        GSize vw = graphics_text_layout_get_content_size(bs, s_font20, GRect(0, 0, 60, 22),
-                                                         GTextOverflowModeFill, GTextAlignmentLeft);
-        w += 3 + vw.w;
-      }
-      return w;
+    case WIDGET_DATE:
+      snprintf(v->text, sizeof(v->text), "%c%c %d", s_day[0], s_day[1], s_mday);
+      return true;
+    case WIDGET_WEATHER:
+      // Nothing known yet (or the stored reading expired): no placeholder
+      // condition the watch cannot vouch for.
+      if (cfg->weather_temp == WEATHER_TEMP_NONE) return false;
+      v->icon = weather_icon_inked(cfg->weather_condition, &v->icon_color);
+      if (!v->icon) return false;
+      if (cfg->weather_accent) v->icon_color = themed_accent(cfg->accent_color);
+      snprintf(v->text, sizeof(v->text), "%d°", cfg->weather_temp);
+      return true;
+    case WIDGET_BATTERY:
+      snprintf(v->text, sizeof(v->text), "%d%%", s_batt_pct);
+      return true;
+    case WIDGET_HEART:
+      if (!s_img_heart) return false;
+      v->icon = s_img_heart;
+      v->icon_color = ink(GColorRed);
+      if (s_hr > 0) snprintf(v->text, sizeof(v->text), "%d", s_hr);
+      else snprintf(v->text, sizeof(v->text), "--");
+      return true;
+    case WIDGET_SUN:
+      // Unknown daylight shows nothing at all, like the weather. The official
+      // icons are a sun over a horizon with the arrow built in, so which event
+      // this is reads without a marker -- and isn't mistaken for "sunny".
+      if (!next_sun_event(v->text, sizeof(v->text), &is_rise)) return false;
+      v->icon = is_rise ? s_img_sunrise : s_img_sunset;
+      v->icon_color = ink(theme_is_light() ? GColorWindsorTan : GColorChromeYellow);
+      return v->icon != NULL;
+    case WIDGET_ALARM:
+      if (!next_alarm(v->text, sizeof(v->text)) || !s_img_alarm) return false;
+      v->icon = s_img_alarm;
+      v->icon_color = themed_accent(cfg->accent_color);
+      return true;
+    case WIDGET_COMPL_1: case WIDGET_COMPL_2: case WIDGET_COMPL_3:
+    case WIDGET_COMPL_4: case WIDGET_COMPL_5: {
+      // Just what the plugin wrote, with its unit ("72%", "14:30"): a reading
+      // can be anything, so in the row there is no icon Demi could honestly
+      // put beside it.
+      int slot = type - WIDGET_COMPL_1;
+      if (!cfg->compl_text[slot][0]) return false;
+      snprintf(v->text, sizeof(v->text), "%s", cfg->compl_text[slot]);
+      if (tile) v->icon = compl_kind_icon(cfg->compl_kind[slot], &v->icon_color);
+      return true;
     }
     default:
-      return 0;
+      return false;
   }
+}
+
+static int text20_width(const char *text) {
+  return graphics_text_layout_get_content_size(text, s_font20, GRect(0, 0, 90, 22),
+                                               GTextOverflowModeFill, GTextAlignmentLeft).w;
+}
+
+// The pixel width a widget needs in the bottom row, or 0 for none / no content.
+// Mirrors draw_widget_at so the slots can be placed.
+static int widget_width(int type) {
+  DemiConfig *cfg = config_get();
+  if (type == WIDGET_DATE) {
+    char da[3] = { s_day[0], s_day[1], 0 };
+    return text20_width(da) + 5 + CAL_W;  // weekday + gap + calendar box
+  }
+  if (type == WIDGET_BATTERY) {
+    int w = BATT_BODY_W + BATT_NUB_W;
+    if (cfg->battery_pct) {
+      char bs[8];
+      snprintf(bs, sizeof(bs), "%d%%", s_batt_pct);
+      w += 3 + text20_width(bs);
+    }
+    return w;
+  }
+  WidgetView v;
+  if (!widget_view(type, false, &v)) return 0;
+  int w = text20_width(v.text);
+  if (v.icon) w += gdraw_command_image_get_bounds_size(v.icon).w + 1;
+  return w;
 }
 
 // Battery body outline + nub, filled to pct (red below 20%), with a bolt
@@ -1154,126 +1200,41 @@ static void draw_battery_glyph(GContext *ctx, int x, int cy, int pct, bool charg
 // (ty is the text-box top for a ~22px line). Unknown/NONE types draw nothing.
 static void draw_widget_at(GContext *ctx, int type, int x, int cy, int ty) {
   DemiConfig *cfg = config_get();
-  switch (type) {
-    case WIDGET_DATE: {
-      // Weekday abbreviation (2 letters) + a calendar box with the day number.
-      char da[3] = { s_day[0], s_day[1], 0 };
-      GSize daw = graphics_text_layout_get_content_size(da, s_font20, GRect(0, 0, 40, 22),
-                                                       GTextOverflowModeFill, GTextAlignmentLeft);
-      graphics_context_set_text_color(ctx, col_fg2());
-      graphics_draw_text(ctx, da, s_font20, GRect(x, ty, daw.w, 22),
-                         GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-      x += daw.w + 5;
-
-      char dn[4];
-      snprintf(dn, sizeof(dn), "%d", s_mday);
-      draw_calendar_box(ctx, x, cy, dn, themed_accent(cfg->accent_color));
-      break;
-    }
-    case WIDGET_WEATHER: {
-      if (cfg->weather_temp == WEATHER_TEMP_NONE) break;  // mirrors widget_width
-      char ws[16];
-      snprintf(ws, sizeof(ws), "%d°", cfg->weather_temp);
-      GColor wc;
-      GDrawCommandImage *wi = weather_icon_inked(cfg->weather_condition, &wc);
-      if (cfg->weather_accent) wc = themed_accent(cfg->accent_color);
-      if (!wi) break;
-      GSize sz = gdraw_command_image_get_bounds_size(wi);
-      draw_pdc(ctx, wi, GPoint(x, cy - sz.h / 2), wc);
-      x += sz.w + 1;
-      GSize vw = graphics_text_layout_get_content_size(ws, s_font20, GRect(0, 0, 60, 22),
-                                                       GTextOverflowModeFill, GTextAlignmentLeft);
-      graphics_context_set_text_color(ctx, col_fg2());
-      graphics_draw_text(ctx, ws, s_font20, GRect(x, ty, vw.w, 22),
-                         GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-      break;
-    }
-    case WIDGET_HEART: {
-      char hs[16];
-      if (s_hr > 0) snprintf(hs, sizeof(hs), "%d", s_hr);
-      else snprintf(hs, sizeof(hs), "--");
-      if (!s_img_heart) break;
-      GSize sz = gdraw_command_image_get_bounds_size(s_img_heart);
-      draw_pdc(ctx, s_img_heart, GPoint(x, cy - sz.h / 2), ink(GColorRed));
-      x += sz.w + 1;
-      GSize vw = graphics_text_layout_get_content_size(hs, s_font20, GRect(0, 0, 60, 22),
-                                                       GTextOverflowModeFill, GTextAlignmentLeft);
-      graphics_context_set_text_color(ctx, col_fg2());
-      graphics_draw_text(ctx, hs, s_font20, GRect(x, ty, vw.w, 22),
-                         GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-      break;
-    }
-    case WIDGET_SUN: {
-      char ss[16];
-      bool is_rise;
-      // Mirrors widget_width: unknown daylight draws nothing at all.
-      if (!next_sun_event(ss, sizeof(ss), &is_rise)) break;
-      // The official icons are a sun over a horizon with the arrow built in,
-      // so which event this is reads without a separate marker -- and without
-      // being mistaken for the "sunny" weather icon, which is a bare sun.
-      GDrawCommandImage *si = is_rise ? s_img_sunrise : s_img_sunset;
-      if (!si) break;
-      GSize sz = gdraw_command_image_get_bounds_size(si);
-      draw_pdc(ctx, si, GPoint(x, cy - sz.h / 2),
-               ink(theme_is_light() ? GColorWindsorTan : GColorChromeYellow));
-      x += sz.w + 1;
-      GSize vw = graphics_text_layout_get_content_size(ss, s_font20, GRect(0, 0, 60, 22),
-                                                       GTextOverflowModeFill, GTextAlignmentLeft);
-      graphics_context_set_text_color(ctx, col_fg2());
-      graphics_draw_text(ctx, ss, s_font20, GRect(x, ty, vw.w, 22),
-                         GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-      break;
-    }
-    case WIDGET_ALARM: {
-      char as[16];
-      // Mirrors widget_width: no alarm within a day draws nothing at all.
-      if (!next_alarm(as, sizeof(as)) || !s_img_alarm) break;
-      GSize sz = gdraw_command_image_get_bounds_size(s_img_alarm);
-      draw_pdc(ctx, s_img_alarm, GPoint(x, cy - sz.h / 2), themed_accent(cfg->accent_color));
-      x += sz.w + 1;
-      GSize vw = graphics_text_layout_get_content_size(as, s_font20, GRect(0, 0, 60, 22),
-                                                       GTextOverflowModeFill, GTextAlignmentLeft);
-      graphics_context_set_text_color(ctx, col_fg2());
-      graphics_draw_text(ctx, as, s_font20, GRect(x, ty, vw.w, 22),
-                         GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-      break;
-    }
-    case WIDGET_COMPL_1:
-    case WIDGET_COMPL_2:
-    case WIDGET_COMPL_3:
-    case WIDGET_COMPL_4:
-    case WIDGET_COMPL_5: {
-      // Just the text: a reading can be anything (an event, a price, the
-      // phone's battery), so there is no icon Demi could honestly put beside it.
-      // The phone sends what the plugin wrote, with its unit ("72%", "14:30").
-      const char *text = cfg->compl_text[type - WIDGET_COMPL_1];
-      if (!text[0]) break;
-      GSize vw = graphics_text_layout_get_content_size(text, s_font20, GRect(0, 0, 90, 22),
-                                                       GTextOverflowModeFill, GTextAlignmentLeft);
-      graphics_context_set_text_color(ctx, col_fg2());
-      graphics_draw_text(ctx, text, s_font20, GRect(x, ty, vw.w, 22),
-                         GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-      break;
-    }
-    case WIDGET_BATTERY: {
-      draw_battery_glyph(ctx, x, cy, s_batt_pct, s_charging);
-
-      // Optional percentage label beside the glyph.
-      if (cfg->battery_pct) {
-        char bs[16];
-        snprintf(bs, sizeof(bs), "%d%%", s_batt_pct);
-        int tx = x + BATT_BODY_W + BATT_NUB_W + 3;
-        GSize vw = graphics_text_layout_get_content_size(bs, s_font20, GRect(0, 0, 60, 22),
-                                                         GTextOverflowModeFill, GTextAlignmentLeft);
-        graphics_context_set_text_color(ctx, (s_batt_pct < 20) ? ink(GColorRed) : col_fg2());
-        graphics_draw_text(ctx, bs, s_font20, GRect(tx, ty, vw.w, 22),
-                           GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-      }
-      break;
-    }
-    default:
-      break;
+  if (type == WIDGET_DATE) {
+    // Weekday abbreviation (2 letters) + a calendar box with the day number.
+    char da[3] = { s_day[0], s_day[1], 0 };
+    int daw = text20_width(da);
+    graphics_context_set_text_color(ctx, col_fg2());
+    graphics_draw_text(ctx, da, s_font20, GRect(x, ty, daw, 22),
+                       GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+    char dn[4];
+    snprintf(dn, sizeof(dn), "%d", s_mday);
+    draw_calendar_box(ctx, x + daw + 5, cy, dn, themed_accent(cfg->accent_color));
+    return;
   }
+  if (type == WIDGET_BATTERY) {
+    draw_battery_glyph(ctx, x, cy, s_batt_pct, s_charging);
+    // Optional percentage label beside the glyph.
+    if (cfg->battery_pct) {
+      char bs[8];
+      snprintf(bs, sizeof(bs), "%d%%", s_batt_pct);
+      graphics_context_set_text_color(ctx, (s_batt_pct < 20) ? ink(GColorRed) : col_fg2());
+      graphics_draw_text(ctx, bs, s_font20,
+                         GRect(x + BATT_BODY_W + BATT_NUB_W + 3, ty, text20_width(bs), 22),
+                         GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+    }
+    return;
+  }
+  WidgetView v;
+  if (!widget_view(type, false, &v)) return;
+  if (v.icon) {
+    GSize sz = gdraw_command_image_get_bounds_size(v.icon);
+    draw_pdc(ctx, v.icon, GPoint(x, cy - sz.h / 2), v.icon_color);
+    x += sz.w + 1;
+  }
+  graphics_context_set_text_color(ctx, col_fg2());
+  graphics_draw_text(ctx, v.text, s_font20, GRect(x, ty, text20_width(v.text), 22),
+                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
 }
 
 // Shown when a shake asks for the song but there is none: nothing playing, no
@@ -1394,11 +1355,18 @@ static const char *const SUNSET_LABEL[LANG_COUNT] = {
   "Sunset", "Zon onder", "Coucher", "Untergang", "Atardecer"
 };
 
+static const char *const PICK_IN_APP[LANG_COUNT] = {
+  "Pick in app", "Kies in app", "Choix : app", "In App wählen", "Elegir en app"
+};
+
 static const char *tile_label(int type) {
   DemiConfig *cfg = config_get();
   int lang = (cfg->language >= 0 && cfg->language < LANG_COUNT) ? cfg->language : LANG_EN;
   if (type >= WIDGET_COMPL_1 && type <= WIDGET_COMPL_5) {
-    return cfg->compl_label[type - WIDGET_COMPL_1];
+    // No name means no complication in that place of the Pebble app's list:
+    // say where to pick one, rather than leave an unexplained dash.
+    const char *label = cfg->compl_label[type - WIDGET_COMPL_1];
+    return label[0] ? label : PICK_IN_APP[lang];
   }
   if (type == WIDGET_SUN) {
     char buf[16];
@@ -1409,78 +1377,7 @@ static const char *tile_label(int type) {
   return "";
 }
 
-// A widget's value as plain text, for a tile too narrow for its icon.
-// Returns false for widgets that are an icon first (the date's calendar box).
-static bool tile_text(int type, char *buf, size_t len) {
-  DemiConfig *cfg = config_get();
-  bool is_rise;
-  switch (type) {
-    case WIDGET_WEATHER:
-      if (cfg->weather_temp == WEATHER_TEMP_NONE) return false;
-      snprintf(buf, len, "%d°", cfg->weather_temp);
-      return true;
-    case WIDGET_BATTERY: snprintf(buf, len, "%d%%", s_batt_pct); return true;
-    case WIDGET_HEART:
-      if (s_hr > 0) snprintf(buf, len, "%d", s_hr); else snprintf(buf, len, "--");
-      return true;
-    case WIDGET_SUN:   return next_sun_event(buf, len, &is_rise);
-    case WIDGET_ALARM: return next_alarm(buf, len);
-    case WIDGET_DATE:  snprintf(buf, len, "%c%c %d", s_day[0], s_day[1], s_mday); return true;
-    case WIDGET_COMPL_1: case WIDGET_COMPL_2: case WIDGET_COMPL_3:
-    case WIDGET_COMPL_4: case WIDGET_COMPL_5: {
-      const char *t = cfg->compl_text[type - WIDGET_COMPL_1];
-      if (!t[0]) return false;
-      snprintf(buf, len, "%s", t);
-      return true;
-    }
-    default:           return false;
-  }
-}
 
-// The icon a tall tile puts over its value, and its colour; NULL for the date
-// (its value says it) and for a complication Demi can't place.
-static GDrawCommandImage *tile_icon(int type, GColor *color) {
-  DemiConfig *cfg = config_get();
-  char buf[16];
-  bool is_rise;
-  if (type >= WIDGET_COMPL_1 && type <= WIDGET_COMPL_5) {
-    // No icon of its own from the plugin: one of Demi's, by what the phone
-    // could tell the reading is. Each in the colour its widget uses.
-    *color = themed_accent(cfg->accent_color);
-    switch (cfg->compl_kind[type - WIDGET_COMPL_1]) {
-      case COMPL_KIND_BATTERY:  return s_img_battery;
-      case COMPL_KIND_EVENT:    return s_img_alarm;
-      case COMPL_KIND_TIMER:    return s_img_duration;
-      case COMPL_KIND_WEATHER:  *color = ink(theme_is_light() ? GColorCobaltBlue : GColorCeleste);
-                                return s_img_partly;
-      case COMPL_KIND_STEPS:    return s_img_shoe;
-      case COMPL_KIND_HEART:    *color = ink(GColorRed); return s_img_heart;
-      case COMPL_KIND_CALORIES: return s_img_flame;
-      case COMPL_KIND_DISTANCE: return s_img_runner;
-      case COMPL_KIND_SUN:      *color = ink(theme_is_light() ? GColorWindsorTan : GColorChromeYellow);
-                                return s_img_sunrise;
-      default:                  return NULL;
-    }
-  }
-  switch (type) {
-    case WIDGET_WEATHER: {
-      if (cfg->weather_temp == WEATHER_TEMP_NONE) return NULL;
-      GDrawCommandImage *wi = weather_icon_inked(cfg->weather_condition, color);
-      if (cfg->weather_accent) *color = themed_accent(cfg->accent_color);
-      return wi;
-    }
-    case WIDGET_HEART: *color = ink(GColorRed); return s_img_heart;
-    case WIDGET_SUN:
-      if (!next_sun_event(buf, sizeof(buf), &is_rise)) return NULL;
-      *color = ink(theme_is_light() ? GColorWindsorTan : GColorChromeYellow);
-      return is_rise ? s_img_sunrise : s_img_sunset;
-    case WIDGET_ALARM:
-      if (!next_alarm(buf, sizeof(buf))) return NULL;
-      *color = themed_accent(cfg->accent_color);
-      return s_img_alarm;
-    default: return NULL;
-  }
-}
 
 #define TALL_TILE_H 70
 
@@ -1520,9 +1417,10 @@ static void draw_tall_tile(GContext *ctx, int type, int x0, int x1, GRect r) {
   int ly = r.origin.y + r.size.h - 22;      // label
   int dy = ly - 14;                         // the extra line
   int icon_cy = mid - 24;                   // icons' centre
-  char txt[COMPL_TEXT_LEN];
-  bool has_text = tile_text(type, txt, sizeof(txt));
-  if (!has_text) snprintf(txt, sizeof(txt), "-");
+  WidgetView v;
+  bool has_text = widget_view(type, true, &v);
+  char *txt = v.text;
+  if (!has_text) snprintf(v.text, sizeof(v.text), "-");
 
   // The largest font the value fits in: a round screen's bottom row is narrow.
   // Each with where its caps start in the text box and how tall they are, so
@@ -1547,11 +1445,11 @@ static void draw_tall_tile(GContext *ctx, int type, int x0, int x1, GRect r) {
   bool wrap = !fits;
   int value_bottom = wrap ? mid + 14 : mid + 10;
 
-  GColor icolor = col_fg2();
+  GColor icolor = v.icon_color;
   // A plugin's own icon wins over Demi's guess.
   GBitmap *bmp = (type >= WIDGET_COMPL_1 && type <= WIDGET_COMPL_5)
                ? config_compl_icon(type - WIDGET_COMPL_1) : NULL;
-  GDrawCommandImage *pdc = bmp ? NULL : tile_icon(type, &icolor);
+  GDrawCommandImage *pdc = bmp ? NULL : v.icon;
   // A battery is drawn filled to its level: the watch's own, or a phone's
   // read from the complication's text ("43%").
   int batt = -1;
@@ -1619,7 +1517,7 @@ static void draw_tile_row(Layer *layer, GContext *ctx, GRect r, const uint8_t *t
     int x1 = band.origin.x + band.size.w * (i + 1) / count;
     int cx = (x0 + x1) / 2;
     if (i > 0) {
-      graphics_context_set_stroke_color(ctx, col_track());
+      graphics_context_set_stroke_color(ctx, col_sep());
       graphics_draw_line(ctx, GPoint(x0, r.origin.y + 6), GPoint(x0, r.origin.y + r.size.h - 6));
     }
     if (r.size.h >= TALL_TILE_H) {
@@ -1628,14 +1526,14 @@ static void draw_tile_row(Layer *layer, GContext *ctx, GRect r, const uint8_t *t
       continue;
     }
     int w = widget_width(on[i]);
-    char txt[16];
-    if (w > x1 - x0 - 4 && tile_text(on[i], txt, sizeof(txt))) {
+    WidgetView v;
+    if (w > x1 - x0 - 4 && widget_view(on[i], false, &v)) {
       // Too wide with its icon (the narrow bottom of a round screen): the
       // value alone, which the label beneath still explains.
       graphics_context_set_text_color(ctx, col_fg2());
       // A little past the tile's edges: the gap between values is wider than
       // the separator, and "100%" should not lose its sign.
-      graphics_draw_text(ctx, txt, s_font20, GRect(x0 - 4, ty, x1 - x0 + 8, 22),
+      graphics_draw_text(ctx, v.text, s_font20, GRect(x0 - 4, ty, x1 - x0 + 8, 22),
                          GTextOverflowModeFill, GTextAlignmentCenter, NULL);
     } else if (w > 0) {
       draw_widget_at(ctx, on[i], cx - w / 2, vy, ty);
@@ -1669,6 +1567,8 @@ static int card_height(int room) {
   return room - STRIP_H;
 }
 
+typedef struct { const uint8_t *types; int n; bool music; } CardRow;
+
 static void card_update_proc(Layer *layer, GContext *ctx) {
   DemiConfig *cfg = config_get();
   GRect b = layer_get_bounds(layer);
@@ -1684,30 +1584,40 @@ static void card_update_proc(Layer *layer, GContext *ctx) {
     return;
   }
 
-  // Up to two rows sharing the card: the song or tiles 4-5, then tiles 1-3.
-  bool music = card_top_is_music();
-  bool top = music || tiles_any(cfg->card_tiles + 3, 2);
-  bool bottom = tiles_any(cfg->card_tiles, 3);
-  int rows = (top ? 1 : 0) + (bottom ? 1 : 0);
-  if (!rows) return;
-  int row_h = (H - CARD_LINE) / rows;
-  int y = CARD_LINE;
-  if (top) {
-    GRect row = GRect(0, y, W, row_h);
-    if (music) draw_music(layer, ctx, row, true);
-    else draw_tile_row(layer, ctx, row, cfg->card_tiles + 3, 2);
-    y += row_h;
+  // The rows share the card: the song or tiles 4-5, then tiles 1-3. A narrow
+  // screen (the 2 Duo) takes tiles 1-3 two at a time, so tile 3 gets a row of
+  // its own rather than three cramped ones.
+  CardRow rows[3];
+  int count = 0;
+  if (card_top_is_music()) {
+    rows[count++] = (CardRow){ NULL, 0, true };
+  } else if (tiles_any(cfg->card_tiles + 3, 2)) {
+    rows[count++] = (CardRow){ cfg->card_tiles + 3, 2, false };
   }
-  if (bottom) {
-    if (top) {
+  int per = W < 180 ? 2 : 3;
+  for (int i = 0; i < 3; i += per) {
+    int n = (3 - i < per) ? 3 - i : per;
+    if (tiles_any(cfg->card_tiles + i, n)) {
+      rows[count++] = (CardRow){ cfg->card_tiles + i, n, false };
+    }
+  }
+  if (!count) return;
+
+  int row_h = (H - CARD_LINE) / count;
+  int y = CARD_LINE;
+  for (int i = 0; i < count; i++, y += row_h) {
+    if (i > 0) {
       GRect line = fit_band(layer, GRect(0, y, W, 1));
-      graphics_context_set_stroke_color(ctx, col_track());
+      graphics_context_set_stroke_color(ctx, col_sep());
       graphics_draw_line(ctx, GPoint(line.origin.x + 6, y),
                          GPoint(line.origin.x + line.size.w - 7, y));
     }
-    draw_tile_row(layer, ctx, GRect(0, y, W, row_h), cfg->card_tiles, 3);
+    GRect row = GRect(0, y, W, row_h);
+    if (rows[i].music) draw_music(layer, ctx, row, true);
+    else draw_tile_row(layer, ctx, row, rows[i].types, rows[i].n);
   }
 }
+
 
 // Draws the bottom widget row: three configurable slots (left / middle / right).
 // Left is left-aligned, right is right-aligned (skipped if it would overlap the
@@ -1886,18 +1796,41 @@ static void reveal_end(void *context) {
 // Wrist tap: show the seconds or the full date over the widget row for a few
 // seconds. A tap while one is already up restarts the countdown rather than
 // stacking a second timer.
+static uint32_t s_card_opened_ms = 0;   // when the card last went up
+
+static uint32_t now_ms(void) {
+  time_t s;
+  uint16_t ms;
+  time_ms(&s, &ms);
+  return (uint32_t)s * 1000 + ms;
+}
+
 static void tap_handler(AccelAxisType axis, int32_t direction) {
   if (!tap_reveals_anything()) return;
+  int mode = config_get()->tap_mode;
+  bool card = (mode == TAP_MUSIC || mode == TAP_CARD);
 
+  // A card that is up closes on the next shake, once the shake that opened it
+  // has died away.
+  if (card && s_card_up) {
+    if (now_ms() - s_card_opened_ms < CARD_CLOSE_GUARD_MS) return;
+    if (s_reveal_timer) app_timer_cancel(s_reveal_timer);
+    reveal_end(NULL);
+    return;
+  }
+
+  uint32_t ms = (mode == TAP_CARD) ? CARD_TILE_MS : TAP_REVEAL_MS;
   if (s_reveal_timer) {
-    app_timer_reschedule(s_reveal_timer, TAP_REVEAL_MS);
+    app_timer_reschedule(s_reveal_timer, ms);
   } else {
-    s_reveal_timer = app_timer_register(TAP_REVEAL_MS, reveal_end, NULL);
+    s_reveal_timer = app_timer_register(ms, reveal_end, NULL);
   }
 
   s_revealing = true;
-  int mode = config_get()->tap_mode;
-  if ((mode == TAP_MUSIC || mode == TAP_CARD) && !s_card_up) card_animate(true);
+  if (card) {
+    s_card_opened_ms = now_ms();
+    card_animate(true);
+  }
   // Seconds have to advance while they are on screen; the date does not, so it
   // leaves the tick alone and costs nothing extra.
   if (config_get()->tap_mode == TAP_SECONDS) {

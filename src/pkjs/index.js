@@ -2,6 +2,10 @@ var Clay = require('@rebble/clay');
 var clayConfig = require('./config.json');
 var configI18n = require('./config_i18n');
 var keys = require('message_keys');
+var u = require('./plugin_util');
+var complications = require('./complications');
+var music = require('./music');
+var hasPluginApi = u.hasPluginApi, queueSend = u.queueSend, readingText = u.readingText;
 
 // Language indices, matching LANG_* in config.h. LANG_AUTO (255) is not
 // listed: it is simply anything outside this range, which is how settingsLang()
@@ -81,8 +85,48 @@ function customClay() {
 var clay = new Clay(configI18n.buildConfig(clayConfig, settingsLang()), customClay,
                     { autoHandleEvents: false });
 
-Pebble.addEventListener('showConfiguration', function() {
+
+
+
+
+
+
+function openSettings(names) {
+  // A copy: the Dutch page is config.json itself, which must stay untouched.
+  var cfg = JSON.parse(JSON.stringify(configI18n.buildConfig(clayConfig, settingsLang())));
+  complications.nameOptions(cfg, names || []);
+  // Clay fills in the watch's details (platform, colour) when the app starts;
+  // a page built later has to carry them over, or every item limited to a
+  // colour watch throws and the page stops after its first section.
+  var meta = clay.meta;
+  clay = new Clay(cfg, customClay, { autoHandleEvents: false });
+  clay.meta = meta || clay.meta;
+  if (!clay.meta.activeWatchInfo && Pebble.getActiveWatchInfo) {
+    clay.meta.activeWatchInfo = Pebble.getActiveWatchInfo();
+  }
   Pebble.openURL(clay.generateUrl());
+}
+
+Pebble.addEventListener('showConfiguration', function() {
+  var cached = complications.cachedNames();
+  if (!hasPluginApi() || typeof Pebble.readSource !== 'function') {
+    openSettings(cached);
+    return;
+  }
+  // Read the current list, but never keep the page waiting for long.
+  var opened = false;
+  var timer = setTimeout(function() {
+    if (!opened) { opened = true; openSettings(cached); }
+  }, 1500);
+  Promise.resolve(Pebble.readSource({ category: 'preferences', item: 'complications' }))
+    .then(function(envelope) {
+      var names = complications.namesFrom(envelope);
+      complications.saveNames(names);
+      if (!opened) { opened = true; clearTimeout(timer); openSettings(names); }
+    }, function(err) {
+      console.log('preferences/complications read failed: ' + (err && err.code));
+      if (!opened) { opened = true; clearTimeout(timer); openSettings(cached); }
+    });
 });
 
 var WEATHER_REFRESH_MS = 30 * 60 * 1000;  // 30 minutes
@@ -274,433 +318,41 @@ function maybeFetchCustom() {
 // complication, or the shake set to show the current song. See
 // https://developer.repebble.com/guides/plugins/preview/
 
-var WIDGET_COMPL_1 = 7;     // WIDGET_COMPL_1..5 in config.h
-var COMPL_COUNT = 5;
-var TAP_MUSIC = 3;          // TAP_MUSIC in config.h
-var TAP_CARD = 4;           // TAP_CARD: tiles, with the song on top
-var CARD_TILES = 5;
-var COMPL_TEXT_MAX = 15;    // the watch holds 15; long texts wrap in a tile
-var MUSIC_TEXT_MAX = 60;    // the watch holds 63 bytes per field
 
-var COMPL_KEYS = [keys.COMPL_1, keys.COMPL_2, keys.COMPL_3, keys.COMPL_4, keys.COMPL_5];
-var COMPL_LABEL_KEYS = [keys.COMPL_LABEL_1, keys.COMPL_LABEL_2, keys.COMPL_LABEL_3,
-                        keys.COMPL_LABEL_4, keys.COMPL_LABEL_5];
-var COMPL_LABEL_MAX = 14;
-var COMPL_DETAIL_KEYS = [keys.COMPL_DETAIL_1, keys.COMPL_DETAIL_2, keys.COMPL_DETAIL_3,
-                         keys.COMPL_DETAIL_4, keys.COMPL_DETAIL_5];
 
-// A setting as Clay last saved it (by message-key name), or undefined.
-function claySetting(name) {
-  try {
-    var all = JSON.parse(localStorage.getItem('clay-settings')) || {};
-    return all[name];
-  } catch (e) {
-    return undefined;
-  }
-}
 
-function hasPluginApi() {
-  return typeof Pebble.subscribeToSource === 'function';
-}
 
-function tapMode() { return parseInt(claySetting('TAP_MODE'), 10) || 0; }
 
-// Which complication slots (0-4) a bottom widget or a tile of the shake card shows.
-function usedComplSlots() {
-  var used = [];
-  var names = ['WIDGET_LEFT', 'WIDGET_MID', 'WIDGET_RIGHT'];
-  if (tapMode() === TAP_CARD) {
-    for (var t = 1; t <= CARD_TILES; t++) names.push('CARD_TILE_' + t);
-  }
-  names.forEach(function(name) {
-    var slot = parseInt(claySetting(name), 10) - WIDGET_COMPL_1;
-    if (slot >= 0 && slot < COMPL_COUNT && used.indexOf(slot) === -1) used.push(slot);
-  });
-  return used;
-}
 
-// One message at a time: a second sendAppMessage while one is in flight is
-// refused by some phones, and plugin updates can arrive in bursts.
-var sendQueue = [];
-var sending = false;
-function queueSend(msg) {
-  sendQueue.push(msg);
-  pumpSend();
-}
-function pumpSend() {
-  if (sending || sendQueue.length === 0) return;
-  sending = true;
-  var msg = sendQueue.shift();
-  Pebble.sendAppMessage(msg, function() {
-    sending = false;
-    pumpSend();
-  }, function() {
-    console.log('plugin message failed: ' + JSON.stringify(msg));
-    sending = false;
-    pumpSend();
-  });
-}
 
-// The watch's small font has printable ASCII and the degree sign only, so
-// accents are folded off ("é" -> "e") and anything else is dropped.
-function watchText(text, max) {
-  var s = String(text || '');
-  if (s.normalize) s = s.normalize('NFD').replace(/[̀-ͯ]/g, '');
-  s = s.replace(/[^\x20-\x7e°]/g, '').replace(/\s+/g, ' ').trim();
-  return s.length > max ? s.slice(0, max) : s;
-}
 
-function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
-// One reading as short text, from whichever shape the plugin offers.
-function readingText(payloads) {
-  if (!payloads) return '';
-  if (payloads.shortText && payloads.shortText.text) return payloads.shortText.text;
-  if (payloads.numericValue && typeof payloads.numericValue.value === 'number') {
-    var n = payloads.numericValue;
-    return Math.round(n.value) + (n.unit || '');
-  }
-  if (payloads.timestamp && typeof payloads.timestamp.value === 'number') {
-    var d = new Date(payloads.timestamp.value * 1000);
-    return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
-  }
-  if (payloads.boolean) return payloads.boolean.value ? 'On' : 'Off';
-  return '';
-}
 
-var complSubs = [];
-var loggedShapes = [];
-var complPrefsSub = null;
-// What each slot last got; null = unknown, so the first text always goes out
-// (the watch may still hold an old one from storage).
-var complSent = [null, null, null, null, null];
-var labelSent = [null, null, null, null, null];
-var iconSent = [null, null, null, null, null];
-var kindsSent = null;
-var COMPL_ICON_SIZE = 20;   // COMPL_ICON_SIZE in config.h
 
-// What a reading is, guessed from its source's names, for one of Demi's own
-// icons when the plugin draws none (COMPL_KIND_* in config.h).
-var COMPL_KINDS = [
-  [/batter/i, 1],
-  [/calendar|event|agenda|meeting|appointment/i, 2],
-  [/timer|elapsed|stopwatch|kimai|tracking|duration/i, 3],
-  [/weather|temperature|forecast|rain/i, 4],
-  [/step/i, 5],
-  [/heart|bpm|pulse/i, 6],
-  [/calor|kcal|energy/i, 7],
-  [/distance|walk|run/i, 8],
-  [/sun/i, 9]
-];
-function complKind(category, item, property) {
-  var name = [category, item, property].join('/');
-  for (var i = 0; i < COMPL_KINDS.length; i++) {
-    if (COMPL_KINDS[i][0].test(name)) return COMPL_KINDS[i][1];
-  }
-  return 0;
-}
 
-// A reading's own icon: an icon (or image) shape on the property itself, else
-// a property of the instance named like an icon.
-function complIcon(props, property) {
-  var own = props[property];
-  var bmp = own && (own.icon || own.image);
-  if (!bmp) {
-    var names = Object.keys(props).filter(function(n) { return /icon|symbol|image/i.test(n); });
-    for (var i = 0; i < names.length && !bmp; i++) {
-      bmp = props[names[i]] && (props[names[i]].icon || props[names[i]].image);
-    }
-  }
-  return (bmp && bmp.pixels && bmp.width && bmp.height) ? bmp : null;
-}
 
-function sendIcon(slot, bmp) {
-  var key = bmp ? bmp.pixels : '';
-  if (key === iconSent[slot]) return;
-  iconSent[slot] = key;
-  var msg = {};
-  msg[keys.COMPL_ICON_SLOT] = slot;
-  if (!bmp || bmp.width > COMPL_ICON_SIZE || bmp.height > COMPL_ICON_SIZE) {
-    msg[keys.COMPL_ICON_W] = 0;
-  } else {
-    msg[keys.COMPL_ICON_W] = bmp.width;
-    msg[keys.COMPL_ICON_H] = bmp.height;
-    msg[keys.COMPL_ICON_PALETTE] = bytesOf(bmp.palette);
-    msg[keys.COMPL_ICON_PIXELS] = bytesOf(bmp.pixels);
-  }
-  queueSend(msg);
-}
 
-function sendKinds(kinds) {
-  var k = kinds.join(',');
-  if (k === kindsSent) return;
-  kindsSent = k;
-  var msg = {};
-  msg[keys.COMPL_KINDS] = kinds;
-  queueSend(msg);
-}
 
-// A name for a reading, for the tile under it: the property, unless that is a
-// generic word, then the item ("kimai/timer.elapsed" -> "Elapsed").
-var GENERIC_PROPS = ['value', 'text', 'level', 'percent', 'state', 'current', 'status'];
-function complLabel(item, property) {
-  var word = (property && GENERIC_PROPS.indexOf(property) === -1) ? property : item;
-  word = String(word || '').replace(/[_-]+/g, ' ');
-  return word.charAt(0).toUpperCase() + word.slice(1);
-}
 
-// What a reading is about, from the other properties of the same instance:
-// the event's name under its start time, the activity under a Kimai timer.
-// So one complication tells the whole story instead of needing three.
-var SUBJECT_PROPS = ['activity', 'name', 'title', 'summary', 'event', 'location', 'city',
-                     'project', 'label'];
-function subjectOf(props, property, skip) {
-  for (var i = 0; i < SUBJECT_PROPS.length; i++) {
-    var n = SUBJECT_PROPS[i];
-    if (n === property || n === skip || !props[n]) continue;
-    // The long text: a shortText is cut to ~7 characters ("Develo."), and
-    // the label has room for twice that.
-    var p = props[n];
-    var t = (p.longText && p.longText.text) || readingText(p);
-    if (t && t !== '-' && !/^idle$/i.test(t)) return { name: n, text: t };
-  }
-  return null;
-}
 
-var detailSent = [null, null, null, null, null];
-function sendDetail(slot, text) {
-  var t = watchText(text, COMPL_LABEL_MAX);
-  if (t === detailSent[slot]) return;
-  detailSent[slot] = t;
-  var msg = {};
-  msg[COMPL_DETAIL_KEYS[slot]] = t;
-  queueSend(msg);
-}
 
-function sendLabel(slot, label) {
-  var t = watchText(label, COMPL_LABEL_MAX);
-  if (t === labelSent[slot]) return;
-  labelSent[slot] = t;
-  var msg = {};
-  msg[COMPL_LABEL_KEYS[slot]] = t;
-  queueSend(msg);
-}
 
-function sendCompl(slot, text) {
-  var t = watchText(text, COMPL_TEXT_MAX);
-  if (t === complSent[slot]) return;
-  complSent[slot] = t;
-  var msg = {};
-  msg[COMPL_KEYS[slot]] = t;
-  queueSend(msg);
-}
 
-function stopComplReadings() {
-  complSubs.forEach(function(sub) { if (sub) sub.unsubscribe(); });
-  complSubs = [];
-}
 
-// The user's preferred readings changed (or arrived): read the ones Demi shows.
-function onComplPrefs(envelope) {
-  stopComplReadings();
-  var instances = (envelope && envelope.instances) || [];
-  var kinds = [0, 0, 0, 0, 0];
-  usedComplSlots().forEach(function(slot) {
-    var inst = instances[slot];
-    if (!inst) {
-      sendCompl(slot, ''); sendLabel(slot, ''); sendDetail(slot, ''); sendIcon(slot, null);
-      return;
-    }
-    var p = inst.properties || {};
-    if (slot === 0) console.log('complication prefs carry: ' + Object.keys(p).join(', '));
-    var category = readingText(p.category);
-    var item = readingText(p.item);
-    var property = readingText(p.property);
-    var index = (p.index && p.index.numericValue) ? p.index.numericValue.value : 0;
-    console.log('complication ' + (slot + 1) + ': ' + category + '/' + item + '[' + index + '].' + property);
-    var fallbackLabel = readingText(p.name) || readingText(p.label) || complLabel(item, property);
-    sendLabel(slot, fallbackLabel);
-    kinds[slot] = complKind(category, item, property);
-    var request = {
-      category: category,
-      item: item,
-      onData: function(env) {
-        var target = (env.instances || [])[index];
-        var tp = (target && target.properties) || {};
-        if (!loggedShapes[slot]) {
-          loggedShapes[slot] = true;
-          console.log('complication ' + (slot + 1) + ' offers: ' + Object.keys(tp).map(function(n) {
-            return n + '(' + Object.keys(tp[n] || {}).join('/') + ')';
-          }).join(', '));
-        }
-        sendCompl(slot, readingText(tp[property]));
-        // The label says what the reading is about; a second subject, when
-        // the source has one, is the tile's third line (Kimai: the project).
-        var first = subjectOf(tp, property);
-        var second = first && subjectOf(tp, property, first.name);
-        sendLabel(slot, first ? first.text : fallbackLabel);
-        sendDetail(slot, second ? second.text : '');
-        if (wantsArt()) sendIcon(slot, complIcon(tp, property));
-      },
-      onError: function(err) {
-        // An error doesn't end the subscription; the next update may work.
-        console.log('complication ' + (slot + 1) + ' error: ' + err.code);
-      }
-    };
-    // Every property, not just the reading: an icon may be a property of its
-    // own. Bitmaps only come when asked for, at the size asked.
-    if (wantsArt()) request.iconPixelSize = { w: COMPL_ICON_SIZE, h: COMPL_ICON_SIZE };
-    complSubs.push(Pebble.subscribeToSource(request));
-  });
-  sendKinds(kinds);
-}
 
-function startComplications() {
-  if (complPrefsSub) { complPrefsSub.unsubscribe(); complPrefsSub = null; }
-  stopComplReadings();
-  var used = usedComplSlots();
-  // Slots no widget shows any more are cleared, so the watch drops their text.
-  for (var i = 0; i < COMPL_COUNT; i++) {
-    if (used.indexOf(i) === -1) sendCompl(i, '');
-  }
-  if (used.length === 0 || !hasPluginApi()) return;
-  complPrefsSub = Pebble.subscribeToSource({
-    category: 'preferences',
-    item: 'complications',
-    onData: onComplPrefs,
-    onError: function(err) { console.log('preferences/complications error: ' + err.code); }
-  });
-}
 
 // ---- now playing (music/track, built into the Android app) ----
 
-var musicSub = null;
-var musicLogged = false;
-var musicSent = null;
-var artSent = null;        // the pixels last sent, so a repeat isn't re-sent
-var MUSIC_ART_SIZE = 80;   // MUSIC_ART_SIZE in config.h: the most the watch takes
-// The small now-playing card has room for 56 px; the tile card's song row for 80.
-function musicArtSize() { return tapMode() === TAP_CARD ? 80 : 56; }
 
-// Album art only goes to colour watches: on the Pebble 2 Duo a 4-bit palette
-// would land on black or white anyway.
-function wantsArt() {
-  try {
-    var info = Pebble.getActiveWatchInfo && Pebble.getActiveWatchInfo();
-    return !(info && info.platform === 'flint');
-  } catch (e) {
-    return true;
-  }
-}
 
 /** Pebble's AppMessage carries bytes, so the bitmap travels as-is. */
-function bytesOf(base64) {
-  var binary = atob(base64);
-  var bytes = [];
-  for (var i = 0; i < binary.length; i++) bytes.push(binary.charCodeAt(i));
-  return bytes;
-}
 
-// The track's picture: a property named like art or a cover first, else the
-// first property offering an image (or a monochrome icon).
-function findArt(props) {
-  var names = Object.keys(props);
-  var preferred = names.filter(function(n) { return /art|cover|album|image/i.test(n); });
-  var order = preferred.concat(names);
-  for (var i = 0; i < order.length; i++) {
-    var p = props[order[i]];
-    var bmp = p && (p.image || p.icon);
-    if (bmp && bmp.pixels && bmp.width && bmp.height) return bmp;
-  }
-  return null;
-}
 
-function sendArt(bmp) {
-  var key = bmp ? bmp.pixels : '';
-  if (key === artSent) return;
-  artSent = key;
-  var msg = {};
-  if (!bmp || bmp.width > MUSIC_ART_SIZE || bmp.height > MUSIC_ART_SIZE) {
-    msg[keys.MUSIC_ART_W] = 0;
-  } else {
-    msg[keys.MUSIC_ART_W] = bmp.width;
-    msg[keys.MUSIC_ART_H] = bmp.height;
-    msg[keys.MUSIC_ART_PALETTE] = bytesOf(bmp.palette);
-    msg[keys.MUSIC_ART_PIXELS] = bytesOf(bmp.pixels);
-  }
-  queueSend(msg);
-}
 
-function firstText(props, names) {
-  for (var i = 0; i < names.length; i++) {
-    var t = readingText(props[names[i]]);
-    if (t) return t;
-  }
-  return '';
-}
 
-// Whether the track is playing; true when the plugin doesn't say.
-function isPlaying(props) {
-  var flag = props.playing || props.is_playing;
-  if (flag && flag.boolean) return !!flag.boolean.value;
-  var state = firstText(props, ['state', 'playback_state', 'status']).toLowerCase();
-  if (state) return state.indexOf('play') !== -1 && state.indexOf('pause') === -1;
-  return true;
-}
 
-function sendMusic(title, artist) {
-  // Titles go out unfolded: the watch shows them in a system font that has
-  // accents. Only the length is limited, by characters as a rough byte cap.
-  var t = String(title || '').slice(0, MUSIC_TEXT_MAX);
-  var a = String(artist || '').slice(0, MUSIC_TEXT_MAX);
-  var key = t + '\n' + a;
-  if (key === musicSent) return;
-  musicSent = key;
-  var msg = {};
-  msg[keys.MUSIC_TITLE] = t;
-  msg[keys.MUSIC_ARTIST] = a;
-  queueSend(msg);
-}
 
-function onMusic(envelope) {
-  var inst = ((envelope && envelope.instances) || [])[0];
-  var props = (inst && inst.properties) || {};
-  if (!musicLogged) {
-    // The property names of music/track aren't documented yet; log what the
-    // phone offers once, so a mismatch shows up in `pebble logs`.
-    musicLogged = true;
-    console.log('music/track properties: ' + Object.keys(props).map(function(n) {
-      return n + '(' + Object.keys(props[n] || {}).join('/') + ')';
-    }).join(', '));
-  }
-  if (!inst || !isPlaying(props)) { sendMusic('', ''); sendArt(null); return; }
-  sendMusic(firstText(props, ['title', 'track', 'name', 'song']),
-            firstText(props, ['artist', 'album_artist', 'author']));
-  sendArt(wantsArt() ? findArt(props) : null);
-}
 
-function startMusic() {
-  if (musicSub) { musicSub.unsubscribe(); musicSub = null; }
-  var mode = tapMode();
-  var wanted = mode === TAP_MUSIC ||
-    (mode === TAP_CARD && claySetting('CARD_MUSIC') !== false);
-  if (!wanted || !hasPluginApi()) return;
-  console.log('subscribing to music/track');
-  var request = {
-    category: 'music',
-    item: 'track',
-    onData: onMusic,
-    onError: function(err) {
-      // PLUGIN_UNAVAILABLE on iOS, PERMISSION_DENIED until ReadMusic is allowed.
-      console.log('music/track error: ' + err.code);
-      sendMusic('', '');
-      sendArt(null);
-    }
-  };
-  // Bitmaps are only produced when asked for, at the size asked.
-  if (wantsArt()) request.iconPixelSize = { w: musicArtSize(), h: musicArtSize() };
-  musicSub = Pebble.subscribeToSource(request);
-}
 
 // ---- weather (weather/location, the Pebble app's own weather) ----
 //
@@ -825,8 +477,8 @@ function startPlugins() {
   if (!hasPluginApi()) {
     console.log('no plugin API: Pebble app 2.0.0 or later is needed for complications and music');
   }
-  startComplications();
-  startMusic();
+  complications.start();
+  music.start();
 }
 
 // On launch: fetch weather + custom metric and start the periodic refresh checks.
@@ -901,26 +553,16 @@ Pebble.addEventListener('webviewclosed', function(e) {
       refreshWeather();  // so a unit change takes effect
       if (customUrl) { fetchCustom(); }  // re-fetch so a new/changed url takes effect
       // Slots or the shake may have changed what Demi needs from plugins.
-      complSent = [null, null, null, null, null];
-      labelSent = [null, null, null, null, null];
-      iconSent = [null, null, null, null, null];
-      detailSent = [null, null, null, null, null];
-      kindsSent = null;
-      musicSent = null;
-      artSent = null;
+      complications.reset();
+      music.reset();
       startPlugins();
     },
     function() {
       console.log('settings send failed');
       // The settings are saved on the phone either way, so what Demi needs
       // from plugins follows them even when the watch missed this message.
-      complSent = [null, null, null, null, null];
-      labelSent = [null, null, null, null, null];
-      iconSent = [null, null, null, null, null];
-      detailSent = [null, null, null, null, null];
-      kindsSent = null;
-      musicSent = null;
-      artSent = null;
+      complications.reset();
+      music.reset();
       startPlugins();
     }
   );
