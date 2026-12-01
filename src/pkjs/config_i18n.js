@@ -16,6 +16,16 @@
 // degrades rather than breaks.
 
 var EN = {
+  'Kaart met vakjes': 'Card with tiles',
+  'Kaart bij schudden': 'Card on a shake',
+  'Huidig nummer bovenaan (Android)': 'Current song on top (Android)',
+  'Vakje 1': 'Tile 1',
+  'Vakje 2': 'Tile 2',
+  'Vakje 3': 'Tile 3',
+  'Vakje 4': 'Tile 4',
+  'Vakje 5': 'Tile 5',
+  'Met "Kaart met vakjes" bij tikken toont een schudden een kaart onderaan. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5.':
+    'With "Card with tiles" chosen for a tap, a shake raises a card at the bottom. Tiles 1 to 3 form the bottom row. While music plays the song sits above them; otherwise tiles 4 and 5.',
   'Huidig nummer (Android)': 'Current song (Android)',
   'Complications zijn de waarden die je in de Pebble-app kiest onder Instellingen → Plugins → Complications, in die volgorde.':
     'Complications are the readings you pick in the Pebble app under Settings → Plugins → Complications, in that order.',
@@ -124,6 +134,16 @@ var EN = {
 };
 
 var FR = {
+  'Kaart met vakjes': 'Carte à cases',
+  'Kaart bij schudden': 'Carte en secouant',
+  'Huidig nummer bovenaan (Android)': 'Morceau en cours en haut (Android)',
+  'Vakje 1': 'Case 1',
+  'Vakje 2': 'Case 2',
+  'Vakje 3': 'Case 3',
+  'Vakje 4': 'Case 4',
+  'Vakje 5': 'Case 5',
+  'Met "Kaart met vakjes" bij tikken toont een schudden een kaart onderaan. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5.':
+    'Avec « Carte à cases » pour le tapotement, secouer fait monter une carte en bas. Les cases 1 à 3 forment la rangée du bas. Pendant la musique, le morceau est au-dessus ; sinon les cases 4 et 5.',
   'Huidig nummer (Android)': 'Morceau en cours (Android)',
   'Complications zijn de waarden die je in de Pebble-app kiest onder Instellingen → Plugins → Complications, in die volgorde.':
     "Les complications sont les valeurs choisies dans l'app Pebble sous Réglages → Plugins → Complications, dans cet ordre.",
@@ -230,6 +250,16 @@ var FR = {
 };
 
 var DE = {
+  'Kaart met vakjes': 'Karte mit Kacheln',
+  'Kaart bij schudden': 'Karte beim Schütteln',
+  'Huidig nummer bovenaan (Android)': 'Aktueller Titel oben (Android)',
+  'Vakje 1': 'Kachel 1',
+  'Vakje 2': 'Kachel 2',
+  'Vakje 3': 'Kachel 3',
+  'Vakje 4': 'Kachel 4',
+  'Vakje 5': 'Kachel 5',
+  'Met "Kaart met vakjes" bij tikken toont een schudden een kaart onderaan. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5.':
+    'Mit „Karte mit Kacheln“ beim Tippen zeigt Schütteln unten eine Karte. Kachel 1 bis 3 bilden die untere Reihe. Läuft Musik, steht der Titel darüber; sonst Kachel 4 und 5.',
   'Huidig nummer (Android)': 'Aktueller Titel (Android)',
   'Complications zijn de waarden die je in de Pebble-app kiest onder Instellingen → Plugins → Complications, in die volgorde.':
     'Complications sind die Werte, die du in der Pebble-App unter Einstellungen → Plugins → Complications wählst, in dieser Reihenfolge.',
@@ -336,6 +366,16 @@ var DE = {
 };
 
 var ES = {
+  'Kaart met vakjes': 'Tarjeta con casillas',
+  'Kaart bij schudden': 'Tarjeta al agitar',
+  'Huidig nummer bovenaan (Android)': 'Canción actual arriba (Android)',
+  'Vakje 1': 'Casilla 1',
+  'Vakje 2': 'Casilla 2',
+  'Vakje 3': 'Casilla 3',
+  'Vakje 4': 'Casilla 4',
+  'Vakje 5': 'Casilla 5',
+  'Met "Kaart met vakjes" bij tikken toont een schudden een kaart onderaan. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5.':
+    'Con «Tarjeta con casillas» al tocar, al agitar sube una tarjeta abajo. Las casillas 1 a 3 forman la fila inferior. Si suena música, la canción va encima; si no, las casillas 4 y 5.',
   'Huidig nummer (Android)': 'Canción actual (Android)',
   'Complications zijn de waarden die je in de Pebble-app kiest onder Instellingen → Plugins → Complications, in die volgorde.':
     'Las complications son los valores que eliges en la app Pebble en Ajustes → Plugins → Complications, en ese orden.',

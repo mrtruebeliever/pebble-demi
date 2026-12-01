@@ -59,6 +59,20 @@ function customClay() {
     unit.on('change', sync);
     sync();
   });
+
+  // The card's tiles only matter with the tile card chosen for a tap.
+  page.on(page.EVENTS.AFTER_BUILD, function () {
+    var tap = page.getItemByMessageKey('TAP_MODE');
+    if (!tap) { return; }
+    var items = ['CARD_MUSIC', 'CARD_TILE_1', 'CARD_TILE_2', 'CARD_TILE_3', 'CARD_TILE_4',
+                 'CARD_TILE_5'].map(function (k) { return page.getItemByMessageKey(k); });
+    function sync() {
+      var on = String(tap.get()) === '4';   // TAP_CARD
+      items.forEach(function (it) { if (it) { if (on) { it.show(); } else { it.hide(); } } });
+    }
+    tap.on('change', sync);
+    sync();
+  });
 }
 
 // autoHandleEvents off: Clay would otherwise send the raw settings itself on
@@ -260,13 +274,20 @@ function maybeFetchCustom() {
 // complication, or the shake set to show the current song. See
 // https://developer.repebble.com/guides/plugins/preview/
 
-var WIDGET_COMPL_1 = 7;     // WIDGET_COMPL_1..3 in config.h
-var COMPL_COUNT = 3;
+var WIDGET_COMPL_1 = 7;     // WIDGET_COMPL_1..5 in config.h
+var COMPL_COUNT = 5;
 var TAP_MUSIC = 3;          // TAP_MUSIC in config.h
-var COMPL_TEXT_MAX = 12;    // the watch holds 15; a shortText is ~7 by contract
+var TAP_CARD = 4;           // TAP_CARD: tiles, with the song on top
+var CARD_TILES = 5;
+var COMPL_TEXT_MAX = 15;    // the watch holds 15; long texts wrap in a tile
 var MUSIC_TEXT_MAX = 60;    // the watch holds 63 bytes per field
 
-var COMPL_KEYS = [keys.COMPL_1, keys.COMPL_2, keys.COMPL_3];
+var COMPL_KEYS = [keys.COMPL_1, keys.COMPL_2, keys.COMPL_3, keys.COMPL_4, keys.COMPL_5];
+var COMPL_LABEL_KEYS = [keys.COMPL_LABEL_1, keys.COMPL_LABEL_2, keys.COMPL_LABEL_3,
+                        keys.COMPL_LABEL_4, keys.COMPL_LABEL_5];
+var COMPL_LABEL_MAX = 14;
+var COMPL_DETAIL_KEYS = [keys.COMPL_DETAIL_1, keys.COMPL_DETAIL_2, keys.COMPL_DETAIL_3,
+                         keys.COMPL_DETAIL_4, keys.COMPL_DETAIL_5];
 
 // A setting as Clay last saved it (by message-key name), or undefined.
 function claySetting(name) {
@@ -282,10 +303,16 @@ function hasPluginApi() {
   return typeof Pebble.subscribeToSource === 'function';
 }
 
-// Which complication slots (0-2) any bottom widget shows.
+function tapMode() { return parseInt(claySetting('TAP_MODE'), 10) || 0; }
+
+// Which complication slots (0-4) a bottom widget or a tile of the shake card shows.
 function usedComplSlots() {
   var used = [];
-  ['WIDGET_LEFT', 'WIDGET_MID', 'WIDGET_RIGHT'].forEach(function(name) {
+  var names = ['WIDGET_LEFT', 'WIDGET_MID', 'WIDGET_RIGHT'];
+  if (tapMode() === TAP_CARD) {
+    for (var t = 1; t <= CARD_TILES; t++) names.push('CARD_TILE_' + t);
+  }
+  names.forEach(function(name) {
     var slot = parseInt(claySetting(name), 10) - WIDGET_COMPL_1;
     if (slot >= 0 && slot < COMPL_COUNT && used.indexOf(slot) === -1) used.push(slot);
   });
@@ -342,10 +369,122 @@ function readingText(payloads) {
 }
 
 var complSubs = [];
+var loggedShapes = [];
 var complPrefsSub = null;
 // What each slot last got; null = unknown, so the first text always goes out
 // (the watch may still hold an old one from storage).
-var complSent = [null, null, null];
+var complSent = [null, null, null, null, null];
+var labelSent = [null, null, null, null, null];
+var iconSent = [null, null, null, null, null];
+var kindsSent = null;
+var COMPL_ICON_SIZE = 20;   // COMPL_ICON_SIZE in config.h
+
+// What a reading is, guessed from its source's names, for one of Demi's own
+// icons when the plugin draws none (COMPL_KIND_* in config.h).
+var COMPL_KINDS = [
+  [/batter/i, 1],
+  [/calendar|event|agenda|meeting|appointment/i, 2],
+  [/timer|elapsed|stopwatch|kimai|tracking|duration/i, 3],
+  [/weather|temperature|forecast|rain/i, 4],
+  [/step/i, 5],
+  [/heart|bpm|pulse/i, 6],
+  [/calor|kcal|energy/i, 7],
+  [/distance|walk|run/i, 8],
+  [/sun/i, 9]
+];
+function complKind(category, item, property) {
+  var name = [category, item, property].join('/');
+  for (var i = 0; i < COMPL_KINDS.length; i++) {
+    if (COMPL_KINDS[i][0].test(name)) return COMPL_KINDS[i][1];
+  }
+  return 0;
+}
+
+// A reading's own icon: an icon (or image) shape on the property itself, else
+// a property of the instance named like an icon.
+function complIcon(props, property) {
+  var own = props[property];
+  var bmp = own && (own.icon || own.image);
+  if (!bmp) {
+    var names = Object.keys(props).filter(function(n) { return /icon|symbol|image/i.test(n); });
+    for (var i = 0; i < names.length && !bmp; i++) {
+      bmp = props[names[i]] && (props[names[i]].icon || props[names[i]].image);
+    }
+  }
+  return (bmp && bmp.pixels && bmp.width && bmp.height) ? bmp : null;
+}
+
+function sendIcon(slot, bmp) {
+  var key = bmp ? bmp.pixels : '';
+  if (key === iconSent[slot]) return;
+  iconSent[slot] = key;
+  var msg = {};
+  msg[keys.COMPL_ICON_SLOT] = slot;
+  if (!bmp || bmp.width > COMPL_ICON_SIZE || bmp.height > COMPL_ICON_SIZE) {
+    msg[keys.COMPL_ICON_W] = 0;
+  } else {
+    msg[keys.COMPL_ICON_W] = bmp.width;
+    msg[keys.COMPL_ICON_H] = bmp.height;
+    msg[keys.COMPL_ICON_PALETTE] = bytesOf(bmp.palette);
+    msg[keys.COMPL_ICON_PIXELS] = bytesOf(bmp.pixels);
+  }
+  queueSend(msg);
+}
+
+function sendKinds(kinds) {
+  var k = kinds.join(',');
+  if (k === kindsSent) return;
+  kindsSent = k;
+  var msg = {};
+  msg[keys.COMPL_KINDS] = kinds;
+  queueSend(msg);
+}
+
+// A name for a reading, for the tile under it: the property, unless that is a
+// generic word, then the item ("kimai/timer.elapsed" -> "Elapsed").
+var GENERIC_PROPS = ['value', 'text', 'level', 'percent', 'state', 'current', 'status'];
+function complLabel(item, property) {
+  var word = (property && GENERIC_PROPS.indexOf(property) === -1) ? property : item;
+  word = String(word || '').replace(/[_-]+/g, ' ');
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+// What a reading is about, from the other properties of the same instance:
+// the event's name under its start time, the activity under a Kimai timer.
+// So one complication tells the whole story instead of needing three.
+var SUBJECT_PROPS = ['activity', 'name', 'title', 'summary', 'event', 'location', 'city',
+                     'project', 'label'];
+function subjectOf(props, property, skip) {
+  for (var i = 0; i < SUBJECT_PROPS.length; i++) {
+    var n = SUBJECT_PROPS[i];
+    if (n === property || n === skip || !props[n]) continue;
+    // The long text: a shortText is cut to ~7 characters ("Develo."), and
+    // the label has room for twice that.
+    var p = props[n];
+    var t = (p.longText && p.longText.text) || readingText(p);
+    if (t && t !== '-' && !/^idle$/i.test(t)) return { name: n, text: t };
+  }
+  return null;
+}
+
+var detailSent = [null, null, null, null, null];
+function sendDetail(slot, text) {
+  var t = watchText(text, COMPL_LABEL_MAX);
+  if (t === detailSent[slot]) return;
+  detailSent[slot] = t;
+  var msg = {};
+  msg[COMPL_DETAIL_KEYS[slot]] = t;
+  queueSend(msg);
+}
+
+function sendLabel(slot, label) {
+  var t = watchText(label, COMPL_LABEL_MAX);
+  if (t === labelSent[slot]) return;
+  labelSent[slot] = t;
+  var msg = {};
+  msg[COMPL_LABEL_KEYS[slot]] = t;
+  queueSend(msg);
+}
 
 function sendCompl(slot, text) {
   var t = watchText(text, COMPL_TEXT_MAX);
@@ -365,29 +504,55 @@ function stopComplReadings() {
 function onComplPrefs(envelope) {
   stopComplReadings();
   var instances = (envelope && envelope.instances) || [];
+  var kinds = [0, 0, 0, 0, 0];
   usedComplSlots().forEach(function(slot) {
     var inst = instances[slot];
-    if (!inst) { sendCompl(slot, ''); return; }
+    if (!inst) {
+      sendCompl(slot, ''); sendLabel(slot, ''); sendDetail(slot, ''); sendIcon(slot, null);
+      return;
+    }
     var p = inst.properties || {};
+    if (slot === 0) console.log('complication prefs carry: ' + Object.keys(p).join(', '));
     var category = readingText(p.category);
     var item = readingText(p.item);
     var property = readingText(p.property);
     var index = (p.index && p.index.numericValue) ? p.index.numericValue.value : 0;
     console.log('complication ' + (slot + 1) + ': ' + category + '/' + item + '[' + index + '].' + property);
-    complSubs.push(Pebble.subscribeToSource({
+    var fallbackLabel = readingText(p.name) || readingText(p.label) || complLabel(item, property);
+    sendLabel(slot, fallbackLabel);
+    kinds[slot] = complKind(category, item, property);
+    var request = {
       category: category,
       item: item,
-      properties: [property],
       onData: function(env) {
         var target = (env.instances || [])[index];
-        sendCompl(slot, readingText(target && target.properties[property]));
+        var tp = (target && target.properties) || {};
+        if (!loggedShapes[slot]) {
+          loggedShapes[slot] = true;
+          console.log('complication ' + (slot + 1) + ' offers: ' + Object.keys(tp).map(function(n) {
+            return n + '(' + Object.keys(tp[n] || {}).join('/') + ')';
+          }).join(', '));
+        }
+        sendCompl(slot, readingText(tp[property]));
+        // The label says what the reading is about; a second subject, when
+        // the source has one, is the tile's third line (Kimai: the project).
+        var first = subjectOf(tp, property);
+        var second = first && subjectOf(tp, property, first.name);
+        sendLabel(slot, first ? first.text : fallbackLabel);
+        sendDetail(slot, second ? second.text : '');
+        if (wantsArt()) sendIcon(slot, complIcon(tp, property));
       },
       onError: function(err) {
         // An error doesn't end the subscription; the next update may work.
         console.log('complication ' + (slot + 1) + ' error: ' + err.code);
       }
-    }));
+    };
+    // Every property, not just the reading: an icon may be a property of its
+    // own. Bitmaps only come when asked for, at the size asked.
+    if (wantsArt()) request.iconPixelSize = { w: COMPL_ICON_SIZE, h: COMPL_ICON_SIZE };
+    complSubs.push(Pebble.subscribeToSource(request));
   });
+  sendKinds(kinds);
 }
 
 function startComplications() {
@@ -413,7 +578,9 @@ var musicSub = null;
 var musicLogged = false;
 var musicSent = null;
 var artSent = null;        // the pixels last sent, so a repeat isn't re-sent
-var MUSIC_ART_SIZE = 56;   // MUSIC_ART_SIZE in config.h
+var MUSIC_ART_SIZE = 80;   // MUSIC_ART_SIZE in config.h: the most the watch takes
+// The small now-playing card has room for 56 px; the tile card's song row for 80.
+function musicArtSize() { return tapMode() === TAP_CARD ? 80 : 56; }
 
 // Album art only goes to colour watches: on the Pebble 2 Duo a 4-bit palette
 // would land on black or white anyway.
@@ -514,7 +681,10 @@ function onMusic(envelope) {
 
 function startMusic() {
   if (musicSub) { musicSub.unsubscribe(); musicSub = null; }
-  if (parseInt(claySetting('TAP_MODE'), 10) !== TAP_MUSIC || !hasPluginApi()) return;
+  var mode = tapMode();
+  var wanted = mode === TAP_MUSIC ||
+    (mode === TAP_CARD && claySetting('CARD_MUSIC') !== false);
+  if (!wanted || !hasPluginApi()) return;
   console.log('subscribing to music/track');
   var request = {
     category: 'music',
@@ -528,7 +698,7 @@ function startMusic() {
     }
   };
   // Bitmaps are only produced when asked for, at the size asked.
-  if (wantsArt()) request.iconPixelSize = { w: MUSIC_ART_SIZE, h: MUSIC_ART_SIZE };
+  if (wantsArt()) request.iconPixelSize = { w: musicArtSize(), h: musicArtSize() };
   musicSub = Pebble.subscribeToSource(request);
 }
 
@@ -712,7 +882,8 @@ Pebble.addEventListener('webviewclosed', function(e) {
   [keys.LAYOUT_MODE, keys.PROGRESS_TYPE, keys.PROGRESS_TYPE_2, keys.PROGRESS_INFO,
    keys.WIDGET_LEFT, keys.WIDGET_MID, keys.WIDGET_RIGHT, keys.TEMP_UNIT,
    keys.LANGUAGE, keys.CLOCK_SCHEME, keys.DIST_UNIT, keys.TAP_MODE, keys.THEME,
-   keys.GOAL_STEPS, keys.GOAL_KCAL
+   keys.GOAL_STEPS, keys.GOAL_KCAL, keys.CARD_TILE_1, keys.CARD_TILE_2, keys.CARD_TILE_3,
+   keys.CARD_TILE_4, keys.CARD_TILE_5
   ].forEach(function(key) { toInt(dict, key); });
   resolveDistanceGoal(dict);
   localStorage.setItem('TEMP_UNIT', String(dict[keys.TEMP_UNIT] || 0));
@@ -730,7 +901,11 @@ Pebble.addEventListener('webviewclosed', function(e) {
       refreshWeather();  // so a unit change takes effect
       if (customUrl) { fetchCustom(); }  // re-fetch so a new/changed url takes effect
       // Slots or the shake may have changed what Demi needs from plugins.
-      complSent = [null, null, null];
+      complSent = [null, null, null, null, null];
+      labelSent = [null, null, null, null, null];
+      iconSent = [null, null, null, null, null];
+      detailSent = [null, null, null, null, null];
+      kindsSent = null;
       musicSent = null;
       artSent = null;
       startPlugins();
@@ -739,7 +914,11 @@ Pebble.addEventListener('webviewclosed', function(e) {
       console.log('settings send failed');
       // The settings are saved on the phone either way, so what Demi needs
       // from plugins follows them even when the watch missed this message.
-      complSent = [null, null, null];
+      complSent = [null, null, null, null, null];
+      labelSent = [null, null, null, null, null];
+      iconSent = [null, null, null, null, null];
+      detailSent = [null, null, null, null, null];
+      kindsSent = null;
       musicSent = null;
       artSent = null;
       startPlugins();

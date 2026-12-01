@@ -253,6 +253,27 @@ needs the optional **ReadMusic** permission, asked for the first time it is used
 
 ![The now-playing card under a shrunken face](demi_now_playing.png)
 
+## Tile card
+
+With **Tap on the watch** set to **Card with tiles**, a shake turns the face into a single
+row at the top, hours and minutes either side of a vertical progress bar, and fills the rest
+of the screen with a card for five seconds:
+
+- **Tiles 1–3** form the bottom row.
+- The **top row** is the current song, with its album art, while one plays and **Current
+  song on top** is on (Android); otherwise tiles 4 and 5.
+
+Each tile can be any bottom-row widget or any of the five complications, set in the **Card
+on a shake** section of the settings. A tile shows an icon, the value in a large font and a
+label. For a complication the label says what the value is about, from the same source (the
+event's name under its start time, the activity under a Kimai timer), with a second subject
+as a third line when the source has one (the Kimai project), so one complication is enough
+per subject. Its icon is the plugin's own when it sends one (Demi asks for 20 × 20),
+else one of Demi's picked from the source's name. On the Round 2 the tiles shrink their font
+to fit the narrow bottom of the circle.
+
+![The tile card with a song on top](demi_tile_card.png)
+
 ## Permissions
 
 Demi uses the Pebble app's permission system (`manifestVersion` 2), and declares:
@@ -273,7 +294,8 @@ Two independent settings decide what a tap does, and a tap is only listened for 
 least one of them is on:
 
 - **Tap on the watch** (nothing / seconds / full date) replaces the bottom widget row for
-  five seconds; **current song** raises the now-playing card instead (see above).
+  five seconds; **current song** raises the now-playing card instead, and **card with
+  tiles** the tile card (see above).
 - **Show icon and value on tap** temporarily expands the progress bars to icon + value. It
   earns its place when "beside the bar" is set to nothing or icon-only: the face stays as
   bare as you wanted it, and still gives up the numbers when you ask. The track shortens to

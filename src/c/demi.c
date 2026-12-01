@@ -20,6 +20,9 @@ static int32_t    s_card_pos = 0;      // card height, 0 .. ANIMATION_NORMALIZED
 static int32_t    s_card_from = 0;
 static bool       s_card_up = false;   // where the running animation is headed
 static Animation *s_card_anim = NULL;
+// The face squeezed into one row at the top ("12 ━━ 00"), for the tile card
+// that takes the rest of the screen. Set by apply_layout from the room left.
+static bool       s_strip = false;
 
 // Cached PDC icons (recolored at draw time).
 static GDrawCommandImage *s_img_shoe, *s_img_battery, *s_img_flame, *s_img_runner, *s_img_heart;
@@ -732,6 +735,18 @@ static void clock_update_proc(Layer *layer, GContext *ctx) {
   s_clock_origin = layer_convert_point_to_screen(layer, GPointZero);
   FContext fctx;
   fctx_init_context(&fctx, ctx);
+  if (s_strip) {
+    // Hours left, minutes right, the bar between them (progress_update_proc).
+    // Measured at the strip's middle: on round its top edge is far narrower.
+    GRect band = fit_band(layer, GRect(0, H / 2 - 1, W, 2));
+    int max_w = band.size.w * 30 / 100;
+    clock_draw_side_by_side(&fctx, W, H, hour_color, minute_color,
+                            band.origin.x + band.size.w * 30 / 100,
+                            band.origin.x + band.size.w * 70 / 100,
+                            max_w, H * 80 / 100, &ampm, &ampm_align);
+    fctx_deinit_context(&fctx);
+    return;   // no AM/PM: the strip has no room under the digits
+  }
   switch (config_get()->layout_mode) {
     case LAYOUT_HORIZONTAL:
       clock_draw_beside_bar(&fctx, W, H, hour_color, minute_color, &ampm, &ampm_align);
@@ -757,6 +772,7 @@ static void clock_update_proc(Layer *layer, GContext *ctx) {
 // of keeping the bars bare is a clean face, not never seeing the numbers.
 static int active_progress_info(void) {
   DemiConfig *cfg = config_get();
+  if (s_strip) return PROGRESS_INFO_NONE;   // the strip has room for the track only
   if (s_revealing && cfg->tap_bars) return PROGRESS_INFO_BOTH;
   return cfg->progress_info;
 }
@@ -847,6 +863,7 @@ static void draw_bar_vertical(GContext *ctx, GRect b, GColor accent, int pct, co
   int info = active_progress_info();
   int side = info == PROGRESS_INFO_BOTH ? 34
            : info == PROGRESS_INFO_ICON ? 30 : 20;
+  if (s_strip) side = 6;   // the strip's bar runs nearly its full height
   int track_h = b.size.h - 2 * side;
   if (track_h < 0) track_h = 0;
 
@@ -908,6 +925,12 @@ static void progress_update_proc(Layer *layer, GContext *ctx) {
   GColor accent = themed_accent(cfg->accent_color);
   GColor accent_2 = themed_accent(cfg->accent_2_enable ? cfg->accent_color_2
                                                        : cfg->accent_color);
+
+  if (s_strip) {
+    // A vertical bar between the hours and minutes: "12 | 00".
+    draw_metric_bar(ctx, b, cfg->progress_type, accent, true);
+    return;
+  }
 
   switch (cfg->layout_mode) {
     case LAYOUT_HORIZONTAL:
@@ -1071,7 +1094,9 @@ static int widget_width(int type) {
     }
     case WIDGET_COMPL_1:
     case WIDGET_COMPL_2:
-    case WIDGET_COMPL_3: {
+    case WIDGET_COMPL_3:
+    case WIDGET_COMPL_4:
+    case WIDGET_COMPL_5: {
       // Nothing from the phone (yet) claims no space, like weather and sun.
       const char *text = cfg->compl_text[type - WIDGET_COMPL_1];
       if (!text[0]) return 0;
@@ -1092,6 +1117,36 @@ static int widget_width(int type) {
     }
     default:
       return 0;
+  }
+}
+
+// Battery body outline + nub, filled to pct (red below 20%), with a bolt
+// across it while charging. x is its left edge, cy its vertical centre.
+static void draw_battery_glyph(GContext *ctx, int x, int cy, int pct, bool charging) {
+  DemiConfig *cfg = config_get();
+  int top = cy - BATT_H / 2;
+  GColor fill = (pct < 20) ? ink(GColorRed) : themed_accent(cfg->accent_color);
+  graphics_context_set_stroke_color(ctx, col_fg2());
+  graphics_draw_round_rect(ctx, GRect(x, top, BATT_BODY_W, BATT_H), 2);
+  graphics_context_set_fill_color(ctx, col_fg2());
+  graphics_fill_rect(ctx, GRect(x + BATT_BODY_W, cy - 3, BATT_NUB_W, 6), 0, GCornerNone);
+
+  int inner_w = BATT_BODY_W - 4;
+  int fw = inner_w * pct / 100;
+  if (fw < 1 && pct > 0) fw = 1;  // keep a sliver visible at low %
+  if (fw > inner_w) fw = inner_w;
+  if (fw > 0) {
+    graphics_context_set_fill_color(ctx, fill);
+    graphics_fill_rect(ctx, GRect(x + 2, top + 2, fw, BATT_H - 4), 0, GCornerNone);
+  }
+
+  if (charging) {
+    // A small lightning bolt across the body.
+    int mx = x + BATT_BODY_W / 2;
+    graphics_context_set_stroke_color(ctx, col_fg());
+    graphics_draw_line(ctx, GPoint(mx + 2, top + 2), GPoint(mx - 2, cy));
+    graphics_draw_line(ctx, GPoint(mx - 2, cy), GPoint(mx + 2, cy));
+    graphics_draw_line(ctx, GPoint(mx + 2, cy), GPoint(mx - 2, top + BATT_H - 2));
   }
 }
 
@@ -1185,7 +1240,9 @@ static void draw_widget_at(GContext *ctx, int type, int x, int cy, int ty) {
     }
     case WIDGET_COMPL_1:
     case WIDGET_COMPL_2:
-    case WIDGET_COMPL_3: {
+    case WIDGET_COMPL_3:
+    case WIDGET_COMPL_4:
+    case WIDGET_COMPL_5: {
       // Just the text: a reading can be anything (an event, a price, the
       // phone's battery), so there is no icon Demi could honestly put beside it.
       // The phone sends what the plugin wrote, with its unit ("72%", "14:30").
@@ -1199,31 +1256,7 @@ static void draw_widget_at(GContext *ctx, int type, int x, int cy, int ty) {
       break;
     }
     case WIDGET_BATTERY: {
-      // Battery body outline + nub, filled proportionally to the charge level.
-      int top = cy - BATT_H / 2;
-      GColor fill = (s_batt_pct < 20) ? ink(GColorRed) : themed_accent(cfg->accent_color);
-      graphics_context_set_stroke_color(ctx, col_fg2());
-      graphics_draw_round_rect(ctx, GRect(x, top, BATT_BODY_W, BATT_H), 2);
-      graphics_context_set_fill_color(ctx, col_fg2());
-      graphics_fill_rect(ctx, GRect(x + BATT_BODY_W, cy - 3, BATT_NUB_W, 6), 0, GCornerNone);
-
-      int inner_w = BATT_BODY_W - 4;
-      int fw = inner_w * s_batt_pct / 100;
-      if (fw < 1 && s_batt_pct > 0) fw = 1;  // keep a sliver visible at low %
-      if (fw > inner_w) fw = inner_w;
-      if (fw > 0) {
-        graphics_context_set_fill_color(ctx, fill);
-        graphics_fill_rect(ctx, GRect(x + 2, top + 2, fw, BATT_H - 4), 0, GCornerNone);
-      }
-
-      if (s_charging) {
-        // A small lightning bolt across the body.
-        int mx = x + BATT_BODY_W / 2;
-        graphics_context_set_stroke_color(ctx, col_fg());
-        graphics_draw_line(ctx, GPoint(mx + 2, top + 2), GPoint(mx - 2, cy));
-        graphics_draw_line(ctx, GPoint(mx - 2, cy), GPoint(mx + 2, cy));
-        graphics_draw_line(ctx, GPoint(mx + 2, cy), GPoint(mx - 2, top + BATT_H - 2));
-      }
+      draw_battery_glyph(ctx, x, cy, s_batt_pct, s_charging);
 
       // Optional percentage label beside the glyph.
       if (cfg->battery_pct) {
@@ -1253,33 +1286,44 @@ static const char *const NO_MUSIC[LANG_COUNT] = {
   "Sin música",        // ES
 };
 
-// The now-playing card, raised over the bottom of the face by a shake, like a
-// timeline peek: album art on the left when the phone sent one, the title on up
-// to two lines, and the artist in the accent colour beneath it.
-#define CARD_PAD  8
-
-static void music_update_proc(Layer *layer, GContext *ctx) {
-  DemiConfig *cfg = config_get();
-  GRect b = layer_get_bounds(layer);
-  int W = b.size.w, H = b.size.h;
-
-  graphics_context_set_fill_color(ctx, col_bg());
-  graphics_fill_rect(ctx, b, 0, GCornerNone);
-  graphics_context_set_fill_color(ctx, themed_accent(cfg->accent_color));
-  graphics_fill_rect(ctx, GRect(0, 0, W, 2), 0, GCornerNone);
-
-  int mid = 2 + (H - 2) / 2;
+// The card raised over the bottom of the face by a shake, like a timeline
+// peek. With TAP_MUSIC it is the song alone: album art on the left when the
+// phone sent one, the title on up to two lines, the artist in the accent
+// colour. With TAP_CARD it is a grid of tiles, with the song as its top row
+// while one plays (see card_rows).
+#define CARD_PAD     8
+#define CARD_LINE    2    // the accent line along the card's top
+#define MUSIC_ROW_H  74   // the song alone (TAP_MUSIC)
+// The tile card leaves the face this much at the top, and the face turns into
+// the one-row strip below STRIP_SWITCH_H on its way there.
 #if defined(PBL_ROUND)
-  // Measured at the card's middle; each line is fitted on its own below.
+#define STRIP_H        52
+#else
+#define STRIP_H        46
+#endif
+#define STRIP_SWITCH_H 96
+
+static bool music_playing(void) {
+  return connection_service_peek_pebble_app_connection() && config_get()->music_title[0];
+}
+
+// Draws the song in r (layer coordinates). `quiet` leaves r empty when nothing
+// plays, rather than saying so.
+static void draw_music(Layer *layer, GContext *ctx, GRect r, bool quiet) {
+  DemiConfig *cfg = config_get();
+  int mid = r.origin.y + r.size.h / 2;
+#if defined(PBL_ROUND)
+  int W = layer_get_bounds(layer).size.w;
+  // Measured at the row's middle; each line is fitted on its own below.
   GRect inner = fit_band(layer, GRect(0, mid - 10, W, 20));
 #else
-  GRect inner = GRect(0, 2, W, H - 2);
+  GRect inner = r;
 #endif
   int x = inner.origin.x + CARD_PAD;
   int right = inner.origin.x + inner.size.w - CARD_PAD;
 
-  bool playing = connection_service_peek_pebble_app_connection() && cfg->music_title[0];
-  if (!playing) {
+  if (!music_playing()) {
+    if (quiet) return;
     int lang = (cfg->language >= 0 && cfg->language < LANG_COUNT) ? cfg->language : LANG_EN;
     graphics_context_set_text_color(ctx, col_fg2());
     graphics_draw_text(ctx, NO_MUSIC[lang], s_font_music, GRect(x, mid - 13, right - x, 24),
@@ -1297,6 +1341,9 @@ static void music_update_proc(Layer *layer, GContext *ctx) {
   GTextAlignment align = GTextAlignmentLeft;
   GBitmap *art = config_music_art();
 #endif
+  // Art bigger than the row (asked for the tile card, shown in the small one
+  // before the next cover comes) is left out rather than cut off.
+  if (art && gbitmap_get_bounds(art).size.h > r.size.h) art = NULL;
   if (art) {
     GSize as = gbitmap_get_bounds(art).size;
     graphics_context_set_compositing_mode(ctx, GCompOpSet);
@@ -1333,6 +1380,335 @@ static void music_update_proc(Layer *layer, GContext *ctx) {
   }
 }
 
+// What each kind of tile shows under its value. A complication says what it is
+// itself (the phone sends a name with it); the rest are named here.
+static const char *const TILE_LABELS[][LANG_COUNT] = {
+  [WIDGET_DATE]    = { "Date",       "Datum",     "Date",     "Datum",    "Fecha" },
+  [WIDGET_WEATHER] = { "Weather",    "Weer",      "Météo",    "Wetter",   "Tiempo" },
+  [WIDGET_BATTERY] = { "Battery",    "Batterij",  "Batterie", "Akku",     "Batería" },
+  [WIDGET_HEART]   = { "Heart rate", "Hartslag",  "Pouls",    "Puls",     "Pulso" },
+  [WIDGET_SUN]     = { "Sunrise",    "Zon op",    "Lever",    "Aufgang",  "Amanecer" },
+  [WIDGET_ALARM]   = { "Alarm",      "Wekker",    "Réveil",   "Wecker",   "Alarma" },
+};
+static const char *const SUNSET_LABEL[LANG_COUNT] = {
+  "Sunset", "Zon onder", "Coucher", "Untergang", "Atardecer"
+};
+
+static const char *tile_label(int type) {
+  DemiConfig *cfg = config_get();
+  int lang = (cfg->language >= 0 && cfg->language < LANG_COUNT) ? cfg->language : LANG_EN;
+  if (type >= WIDGET_COMPL_1 && type <= WIDGET_COMPL_5) {
+    return cfg->compl_label[type - WIDGET_COMPL_1];
+  }
+  if (type == WIDGET_SUN) {
+    char buf[16];
+    bool is_rise = true;
+    if (next_sun_event(buf, sizeof(buf), &is_rise) && !is_rise) return SUNSET_LABEL[lang];
+  }
+  if (type >= WIDGET_DATE && type <= WIDGET_ALARM) return TILE_LABELS[type][lang];
+  return "";
+}
+
+// A widget's value as plain text, for a tile too narrow for its icon.
+// Returns false for widgets that are an icon first (the date's calendar box).
+static bool tile_text(int type, char *buf, size_t len) {
+  DemiConfig *cfg = config_get();
+  bool is_rise;
+  switch (type) {
+    case WIDGET_WEATHER:
+      if (cfg->weather_temp == WEATHER_TEMP_NONE) return false;
+      snprintf(buf, len, "%d°", cfg->weather_temp);
+      return true;
+    case WIDGET_BATTERY: snprintf(buf, len, "%d%%", s_batt_pct); return true;
+    case WIDGET_HEART:
+      if (s_hr > 0) snprintf(buf, len, "%d", s_hr); else snprintf(buf, len, "--");
+      return true;
+    case WIDGET_SUN:   return next_sun_event(buf, len, &is_rise);
+    case WIDGET_ALARM: return next_alarm(buf, len);
+    case WIDGET_DATE:  snprintf(buf, len, "%c%c %d", s_day[0], s_day[1], s_mday); return true;
+    case WIDGET_COMPL_1: case WIDGET_COMPL_2: case WIDGET_COMPL_3:
+    case WIDGET_COMPL_4: case WIDGET_COMPL_5: {
+      const char *t = cfg->compl_text[type - WIDGET_COMPL_1];
+      if (!t[0]) return false;
+      snprintf(buf, len, "%s", t);
+      return true;
+    }
+    default:           return false;
+  }
+}
+
+// The icon a tall tile puts over its value, and its colour; NULL for the date
+// (its value says it) and for a complication Demi can't place.
+static GDrawCommandImage *tile_icon(int type, GColor *color) {
+  DemiConfig *cfg = config_get();
+  char buf[16];
+  bool is_rise;
+  if (type >= WIDGET_COMPL_1 && type <= WIDGET_COMPL_5) {
+    // No icon of its own from the plugin: one of Demi's, by what the phone
+    // could tell the reading is. Each in the colour its widget uses.
+    *color = themed_accent(cfg->accent_color);
+    switch (cfg->compl_kind[type - WIDGET_COMPL_1]) {
+      case COMPL_KIND_BATTERY:  return s_img_battery;
+      case COMPL_KIND_EVENT:    return s_img_alarm;
+      case COMPL_KIND_TIMER:    return s_img_duration;
+      case COMPL_KIND_WEATHER:  *color = ink(theme_is_light() ? GColorCobaltBlue : GColorCeleste);
+                                return s_img_partly;
+      case COMPL_KIND_STEPS:    return s_img_shoe;
+      case COMPL_KIND_HEART:    *color = ink(GColorRed); return s_img_heart;
+      case COMPL_KIND_CALORIES: return s_img_flame;
+      case COMPL_KIND_DISTANCE: return s_img_runner;
+      case COMPL_KIND_SUN:      *color = ink(theme_is_light() ? GColorWindsorTan : GColorChromeYellow);
+                                return s_img_sunrise;
+      default:                  return NULL;
+    }
+  }
+  switch (type) {
+    case WIDGET_WEATHER: {
+      if (cfg->weather_temp == WEATHER_TEMP_NONE) return NULL;
+      GDrawCommandImage *wi = weather_icon_inked(cfg->weather_condition, color);
+      if (cfg->weather_accent) *color = themed_accent(cfg->accent_color);
+      return wi;
+    }
+    case WIDGET_HEART: *color = ink(GColorRed); return s_img_heart;
+    case WIDGET_SUN:
+      if (!next_sun_event(buf, sizeof(buf), &is_rise)) return NULL;
+      *color = ink(theme_is_light() ? GColorWindsorTan : GColorChromeYellow);
+      return is_rise ? s_img_sunrise : s_img_sunset;
+    case WIDGET_ALARM:
+      if (!next_alarm(buf, sizeof(buf))) return NULL;
+      *color = themed_accent(cfg->accent_color);
+      return s_img_alarm;
+    default: return NULL;
+  }
+}
+
+#define TALL_TILE_H 70
+
+// A tile's label, made to fit: the bold font, else the regular one, else its
+// first word ("Battery level" -> "Battery"), else the whole of it cut off.
+static void draw_tile_label(GContext *ctx, const char *label, GRect r) {
+  GFont fonts[2] = { s_font_artist, fonts_get_system_font(FONT_KEY_GOTHIC_14) };
+  graphics_context_set_text_color(ctx, col_fg2());
+  for (int i = 0; i < 2; i++) {
+    GSize ts = graphics_text_layout_get_content_size(label, fonts[i], GRect(0, 0, 200, 18),
+                                                     GTextOverflowModeFill, GTextAlignmentLeft);
+    if (ts.w <= r.size.w) {
+      graphics_draw_text(ctx, label, fonts[i], r, GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+      return;
+    }
+  }
+  char word[COMPL_TEXT_LEN];
+  int n = 0;
+  while (label[n] && label[n] != ' ' && n < (int)sizeof(word) - 1) { word[n] = label[n]; n++; }
+  word[n] = 0;
+  // A short first word says too little ("BR" of "BR Development"): then the
+  // whole label, cut off, says more.
+  graphics_draw_text(ctx, n >= 5 ? word : label, n >= 5 ? s_font_artist : fonts[1], r,
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+}
+
+// A tile with room to spare (the tile card's rows): the icon, the value in a
+// large font beneath it, and the label at the foot.
+static void draw_tall_tile(GContext *ctx, int type, int x0, int x1, GRect r) {
+  // One grid for every tile, so a row lines up: the value is centred on the
+  // tile's middle, the icon sits at a fixed height above it, the label at the
+  // foot, and a complication's extra line (Kimai: the project) just above the
+  // label -- so the bold labels of all tiles share one line.
+  const char *detail = (type >= WIDGET_COMPL_1 && type <= WIDGET_COMPL_5)
+                     ? config_get()->compl_detail[type - WIDGET_COMPL_1] : "";
+  int mid = r.origin.y + r.size.h / 2;
+  int ly = r.origin.y + r.size.h - 22;      // label
+  int dy = ly - 14;                         // the extra line
+  int icon_cy = mid - 24;                   // icons' centre
+  char txt[COMPL_TEXT_LEN];
+  bool has_text = tile_text(type, txt, sizeof(txt));
+  if (!has_text) snprintf(txt, sizeof(txt), "-");
+
+  // The largest font the value fits in: a round screen's bottom row is narrow.
+  // Each with where its caps start in the text box and how tall they are, so
+  // whichever is used is centred on the same line.
+  static const struct { const char *key; int8_t cap_top, cap_h; } SIZES[] = {
+    { FONT_KEY_GOTHIC_28_BOLD, 10, 19 },
+    { FONT_KEY_GOTHIC_24_BOLD,  8, 16 },
+    { FONT_KEY_GOTHIC_18_BOLD,  6, 12 },
+  };
+  GFont big = NULL;
+  int cap_top = 0, cap_h = 0;
+  bool fits = false;
+  for (unsigned k = 0; k < ARRAY_LENGTH(SIZES) && !fits; k++) {
+    big = fonts_get_system_font(SIZES[k].key);
+    cap_top = SIZES[k].cap_top;
+    cap_h = SIZES[k].cap_h;
+    GSize ts = graphics_text_layout_get_content_size(txt, big, GRect(0, 0, 200, 40),
+                                                     GTextOverflowModeFill, GTextAlignmentLeft);
+    fits = ts.w <= x1 - x0 - 2;
+  }
+  // Words rather than a number (an event's name): two lines in a small font.
+  bool wrap = !fits;
+  int value_bottom = wrap ? mid + 14 : mid + 10;
+
+  GColor icolor = col_fg2();
+  // A plugin's own icon wins over Demi's guess.
+  GBitmap *bmp = (type >= WIDGET_COMPL_1 && type <= WIDGET_COMPL_5)
+               ? config_compl_icon(type - WIDGET_COMPL_1) : NULL;
+  GDrawCommandImage *pdc = bmp ? NULL : tile_icon(type, &icolor);
+  // A battery is drawn filled to its level: the watch's own, or a phone's
+  // read from the complication's text ("43%").
+  int batt = -1;
+  if (type == WIDGET_BATTERY) {
+    batt = s_batt_pct;
+  } else if (!bmp && type >= WIDGET_COMPL_1 && type <= WIDGET_COMPL_5 &&
+             config_get()->compl_kind[type - WIDGET_COMPL_1] == COMPL_KIND_BATTERY &&
+             has_text && txt[0] >= '0' && txt[0] <= '9') {
+    batt = atoi(txt);
+    if (batt > 100) batt = 100;
+  }
+  if (batt >= 0) pdc = NULL;
+  GSize is = bmp ? gbitmap_get_bounds(bmp).size
+           : pdc ? gdraw_command_image_get_bounds_size(pdc)
+           : batt >= 0 ? GSize(BATT_BODY_W + BATT_NUB_W, BATT_H) : GSize(0, 0);
+  int itop = icon_cy - is.h / 2;
+  if (itop < r.origin.y) { bmp = NULL; pdc = NULL; batt = -1; }   // a short row
+  if (bmp) {
+    graphics_context_set_compositing_mode(ctx, GCompOpSet);
+    graphics_draw_bitmap_in_rect(ctx, bmp, GRect((x0 + x1 - is.w) / 2, itop, is.w, is.h));
+  } else if (pdc) {
+    draw_pdc(ctx, pdc, GPoint((x0 + x1 - is.w) / 2, itop), icolor);
+  } else if (batt >= 0) {
+    draw_battery_glyph(ctx, (x0 + x1 - is.w) / 2, icon_cy, batt,
+                       type == WIDGET_BATTERY && s_charging);
+  }
+
+  GColor vcolor = col_fg();
+  if (type == WIDGET_BATTERY && s_batt_pct < 20) vcolor = ink(GColorRed);
+  graphics_context_set_text_color(ctx, has_text ? vcolor : col_fg2());
+  if (wrap) {
+    graphics_draw_text(ctx, txt, s_font_artist, GRect(x0 + 2, mid - 17, x1 - x0 - 4, 34),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  } else {
+    graphics_draw_text(ctx, txt, big, GRect(x0 - 2, mid - cap_h / 2 - cap_top, x1 - x0 + 4, 34),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
+  // The extra line only where it clears the value (not in a round screen's
+  // shorter rows).
+  if (detail[0] && dy + 3 >= value_bottom) {
+    graphics_context_set_text_color(ctx, col_fg2());
+    graphics_draw_text(ctx, detail, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(x0 + 2, dy, x1 - x0 - 4, 18),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
+  draw_tile_label(ctx, tile_label(type), GRect(x0 + 2, ly, x1 - x0 - 4, 18));
+}
+
+// One row of tiles across r: the tiles that are switched on share the width
+// equally, each with its widget centred over a small label. A tile with nothing
+// to show yet (no weather, no reading) shows a dash, so the grid keeps its shape.
+static void draw_tile_row(Layer *layer, GContext *ctx, GRect r, const uint8_t *types, int n) {
+  int on[CARD_TILES];
+  int count = 0;
+  for (int i = 0; i < n; i++) if (types[i] != WIDGET_NONE) on[count++] = types[i];
+  if (!count) return;
+
+  GRect band = fit_band(layer, r);
+  int vy = r.origin.y + 15;            // value line centre
+  int ty = vy - 11;
+  int ly = r.origin.y + r.size.h - 19; // label top
+
+  for (int i = 0; i < count; i++) {
+    int x0 = band.origin.x + band.size.w * i / count;
+    int x1 = band.origin.x + band.size.w * (i + 1) / count;
+    int cx = (x0 + x1) / 2;
+    if (i > 0) {
+      graphics_context_set_stroke_color(ctx, col_track());
+      graphics_draw_line(ctx, GPoint(x0, r.origin.y + 6), GPoint(x0, r.origin.y + r.size.h - 6));
+    }
+    if (r.size.h >= TALL_TILE_H) {
+      // Separators run the tile's height, inset like the short ones.
+      draw_tall_tile(ctx, on[i], x0, x1, r);
+      continue;
+    }
+    int w = widget_width(on[i]);
+    char txt[16];
+    if (w > x1 - x0 - 4 && tile_text(on[i], txt, sizeof(txt))) {
+      // Too wide with its icon (the narrow bottom of a round screen): the
+      // value alone, which the label beneath still explains.
+      graphics_context_set_text_color(ctx, col_fg2());
+      // A little past the tile's edges: the gap between values is wider than
+      // the separator, and "100%" should not lose its sign.
+      graphics_draw_text(ctx, txt, s_font20, GRect(x0 - 4, ty, x1 - x0 + 8, 22),
+                         GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+    } else if (w > 0) {
+      draw_widget_at(ctx, on[i], cx - w / 2, vy, ty);
+    } else {
+      graphics_context_set_text_color(ctx, col_fg2());
+      graphics_draw_text(ctx, "-", s_font20, GRect(x0, ty, x1 - x0, 22),
+                         GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+    }
+    graphics_context_set_text_color(ctx, col_fg2());
+    graphics_draw_text(ctx, tile_label(on[i]), s_font_artist, GRect(x0 + 2, ly, x1 - x0 - 4, 18),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
+}
+
+static bool tiles_any(const uint8_t *types, int n) {
+  for (int i = 0; i < n; i++) if (types[i] != WIDGET_NONE) return true;
+  return false;
+}
+
+// The tile card's top row is the song while one plays (and the card is set to
+// show it), else tiles 4 and 5.
+static bool card_top_is_music(void) {
+  DemiConfig *cfg = config_get();
+  return cfg->card_music && music_playing();
+}
+
+// The card's full height. The tile card takes everything but the strip; `room`
+// is the height from the face's top to the card's bottom edge.
+static int card_height(int room) {
+  if (config_get()->tap_mode != TAP_CARD) return CARD_LINE + MUSIC_ROW_H;
+  return room - STRIP_H;
+}
+
+static void card_update_proc(Layer *layer, GContext *ctx) {
+  DemiConfig *cfg = config_get();
+  GRect b = layer_get_bounds(layer);
+  int W = b.size.w, H = b.size.h;
+
+  graphics_context_set_fill_color(ctx, col_bg());
+  graphics_fill_rect(ctx, b, 0, GCornerNone);
+  graphics_context_set_fill_color(ctx, themed_accent(cfg->accent_color));
+  graphics_fill_rect(ctx, GRect(0, 0, W, CARD_LINE), 0, GCornerNone);
+
+  if (cfg->tap_mode != TAP_CARD) {
+    draw_music(layer, ctx, GRect(0, CARD_LINE, W, H - CARD_LINE), false);
+    return;
+  }
+
+  // Up to two rows sharing the card: the song or tiles 4-5, then tiles 1-3.
+  bool music = card_top_is_music();
+  bool top = music || tiles_any(cfg->card_tiles + 3, 2);
+  bool bottom = tiles_any(cfg->card_tiles, 3);
+  int rows = (top ? 1 : 0) + (bottom ? 1 : 0);
+  if (!rows) return;
+  int row_h = (H - CARD_LINE) / rows;
+  int y = CARD_LINE;
+  if (top) {
+    GRect row = GRect(0, y, W, row_h);
+    if (music) draw_music(layer, ctx, row, true);
+    else draw_tile_row(layer, ctx, row, cfg->card_tiles + 3, 2);
+    y += row_h;
+  }
+  if (bottom) {
+    if (top) {
+      GRect line = fit_band(layer, GRect(0, y, W, 1));
+      graphics_context_set_stroke_color(ctx, col_track());
+      graphics_draw_line(ctx, GPoint(line.origin.x + 6, y),
+                         GPoint(line.origin.x + line.size.w - 7, y));
+    }
+    draw_tile_row(layer, ctx, GRect(0, y, W, row_h), cfg->card_tiles, 3);
+  }
+}
+
 // Draws the bottom widget row: three configurable slots (left / middle / right).
 // Left is left-aligned, right is right-aligned (skipped if it would overlap the
 // left), middle is centered and skipped if it would overlap either neighbour.
@@ -1351,7 +1727,7 @@ static void bottom_update_proc(Layer *layer, GContext *ctx) {
   // A tap reveal takes the whole row for its few seconds rather than squeezing
   // in beside the widgets, which have no room to spare.
   // The song has a card of its own (music_update_proc); the row stays as it is.
-  if (s_revealing && cfg->tap_mode != TAP_OFF && cfg->tap_mode != TAP_MUSIC) {
+  if (s_revealing && (cfg->tap_mode == TAP_SECONDS || cfg->tap_mode == TAP_DATE)) {
     const char *text = (cfg->tap_mode == TAP_DATE) ? s_full_date : s_seconds;
     graphics_context_set_text_color(ctx, themed_accent(cfg->accent_color));
     graphics_draw_text(ctx, text, s_font20, GRect(0, ty, W, 22),
@@ -1520,7 +1896,8 @@ static void tap_handler(AccelAxisType axis, int32_t direction) {
   }
 
   s_revealing = true;
-  if (config_get()->tap_mode == TAP_MUSIC && !s_card_up) card_animate(true);
+  int mode = config_get()->tap_mode;
+  if ((mode == TAP_MUSIC || mode == TAP_CARD) && !s_card_up) card_animate(true);
   // Seconds have to advance while they are on screen; the date does not, so it
   // leaves the tick alone and costs nothing extra.
   if (config_get()->tap_mode == TAP_SECONDS) {
@@ -1578,6 +1955,18 @@ static void apply_layout(GRect ub) {
 #endif
   int X = ub.origin.x, Y = ub.origin.y;
   int W = ub.size.w, H = ub.size.h;
+
+  // Too little room for the normal face (only the tile card gets it this
+  // small): one row, the clock and bar side by side, no widgets or status.
+  s_strip = H < STRIP_SWITCH_H;
+  if (s_bottom_layer) layer_set_hidden(s_bottom_layer, s_strip);
+  if (s_status_layer) layer_set_hidden(s_status_layer, s_strip);
+  if (s_strip) {
+    if (s_clock_layer) layer_set_frame(s_clock_layer, GRect(X, Y, W, H));
+    if (s_progress_layer) layer_set_frame(s_progress_layer, GRect(X, Y, W, H));
+    return;
+  }
+
   int bottom_h = H * 17 / 100;
   int clock_h = H - bottom_h;
 
@@ -1609,7 +1998,6 @@ static void apply_layout(GRect ub) {
 // The card takes its room the way a timeline peek does: the face is laid out in
 // what is left above it, so the clock, bars and widget row shrink along rather
 // than being covered. It slides in and out over CARD_ANIM_MS.
-#define CARD_H        76
 #define CARD_ANIM_MS  250
 
 
@@ -1619,7 +2007,12 @@ static void relayout(void) {
   if (!s_window) return;
   Layer *root = window_get_root_layer(s_window);
   GRect ub = layer_get_unobstructed_bounds(root);
-  int ch = (int)((int64_t)CARD_H * s_card_pos / ANIMATION_NORMALIZED_MAX);
+  int room = ub.size.h;
+#if defined(PBL_ROUND)
+  room -= 2 * ROUND_INSET_V;   // the face's own top and bottom edges on round
+#endif
+  int card_h = card_height(room);
+  int ch = (int)((int64_t)card_h * s_card_pos / ANIMATION_NORMALIZED_MAX);
   GRect face = ub;
   face.size.h -= ch;
   apply_layout(face);
@@ -1628,7 +2021,7 @@ static void relayout(void) {
 #if defined(PBL_ROUND)
     bottom -= ROUND_INSET_V;   // where the face's own bottom edge is on round
 #endif
-    layer_set_frame(s_music_layer, GRect(0, bottom - ch, layer_get_bounds(root).size.w, CARD_H));
+    layer_set_frame(s_music_layer, GRect(0, bottom - ch, layer_get_bounds(root).size.w, card_h));
   }
 }
 
@@ -1742,7 +2135,7 @@ static void window_load(Window *window) {
   layer_add_child(root, s_status_layer);
 
   s_music_layer = layer_create(GRectZero);
-  layer_set_update_proc(s_music_layer, music_update_proc);
+  layer_set_update_proc(s_music_layer, card_update_proc);
   layer_set_hidden(s_music_layer, true);
   layer_add_child(root, s_music_layer);
 
@@ -1850,7 +2243,7 @@ static void init(void) {
   // an over-large dict is dropped silently apart from inbox_dropped's log.
   // The now-playing album art (56 x 56 at 4 bits, ~1.6 KB) arrives in one
   // message of its own, so the inbox has room for that too.
-  app_message_open(2048, 64);
+  app_message_open(4096, 64);   // an 80 px album cover is 3.2 kB
 }
 
 // Destroys the window.

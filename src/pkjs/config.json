@@ -67,7 +67,8 @@
           { "label": "Niets", "value": "0" },
           { "label": "Seconden", "value": "1" },
           { "label": "Volledige datum", "value": "2" },
-          { "label": "Huidig nummer (Android)", "value": "3" }
+          { "label": "Huidig nummer (Android)", "value": "3" },
+          { "label": "Kaart met vakjes", "value": "4" }
         ]
       }
     ]
@@ -251,6 +252,114 @@
         ]
       },
       { "type": "toggle", "messageKey": "BATTERY_PCT", "label": "Toon batterijpercentage", "defaultValue": true }
+    ]
+  },
+  {
+    "type": "section",
+    "items": [
+      { "type": "heading", "defaultValue": "Kaart bij schudden" },
+      { "type": "text", "defaultValue": "Met \"Kaart met vakjes\" bij tikken toont een schudden een kaart onderaan. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5." },
+      { "type": "toggle", "messageKey": "CARD_MUSIC", "label": "Huidig nummer bovenaan (Android)", "defaultValue": true },
+      {
+        "type": "select",
+        "messageKey": "CARD_TILE_1",
+        "label": "Vakje 1",
+        "defaultValue": "1",
+        "options": [
+          { "label": "Geen", "value": "0" },
+          { "label": "Datum", "value": "1" },
+          { "label": "Weer", "value": "2" },
+          { "label": "Batterij", "value": "3" },
+          { "label": "Hartslag", "value": "4" },
+          { "label": "Zon op/onder", "value": "5" },
+          { "label": "Volgende wekker", "value": "6" },
+          { "label": "Complication 1", "value": "7" },
+          { "label": "Complication 2", "value": "8" },
+          { "label": "Complication 3", "value": "9" },
+          { "label": "Complication 4", "value": "10" },
+          { "label": "Complication 5", "value": "11" }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "CARD_TILE_2",
+        "label": "Vakje 2",
+        "defaultValue": "2",
+        "options": [
+          { "label": "Geen", "value": "0" },
+          { "label": "Datum", "value": "1" },
+          { "label": "Weer", "value": "2" },
+          { "label": "Batterij", "value": "3" },
+          { "label": "Hartslag", "value": "4" },
+          { "label": "Zon op/onder", "value": "5" },
+          { "label": "Volgende wekker", "value": "6" },
+          { "label": "Complication 1", "value": "7" },
+          { "label": "Complication 2", "value": "8" },
+          { "label": "Complication 3", "value": "9" },
+          { "label": "Complication 4", "value": "10" },
+          { "label": "Complication 5", "value": "11" }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "CARD_TILE_3",
+        "label": "Vakje 3",
+        "defaultValue": "3",
+        "options": [
+          { "label": "Geen", "value": "0" },
+          { "label": "Datum", "value": "1" },
+          { "label": "Weer", "value": "2" },
+          { "label": "Batterij", "value": "3" },
+          { "label": "Hartslag", "value": "4" },
+          { "label": "Zon op/onder", "value": "5" },
+          { "label": "Volgende wekker", "value": "6" },
+          { "label": "Complication 1", "value": "7" },
+          { "label": "Complication 2", "value": "8" },
+          { "label": "Complication 3", "value": "9" },
+          { "label": "Complication 4", "value": "10" },
+          { "label": "Complication 5", "value": "11" }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "CARD_TILE_4",
+        "label": "Vakje 4",
+        "defaultValue": "4",
+        "options": [
+          { "label": "Geen", "value": "0" },
+          { "label": "Datum", "value": "1" },
+          { "label": "Weer", "value": "2" },
+          { "label": "Batterij", "value": "3" },
+          { "label": "Hartslag", "value": "4" },
+          { "label": "Zon op/onder", "value": "5" },
+          { "label": "Volgende wekker", "value": "6" },
+          { "label": "Complication 1", "value": "7" },
+          { "label": "Complication 2", "value": "8" },
+          { "label": "Complication 3", "value": "9" },
+          { "label": "Complication 4", "value": "10" },
+          { "label": "Complication 5", "value": "11" }
+        ]
+      },
+      {
+        "type": "select",
+        "messageKey": "CARD_TILE_5",
+        "label": "Vakje 5",
+        "defaultValue": "5",
+        "options": [
+          { "label": "Geen", "value": "0" },
+          { "label": "Datum", "value": "1" },
+          { "label": "Weer", "value": "2" },
+          { "label": "Batterij", "value": "3" },
+          { "label": "Hartslag", "value": "4" },
+          { "label": "Zon op/onder", "value": "5" },
+          { "label": "Volgende wekker", "value": "6" },
+          { "label": "Complication 1", "value": "7" },
+          { "label": "Complication 2", "value": "8" },
+          { "label": "Complication 3", "value": "9" },
+          { "label": "Complication 4", "value": "10" },
+          { "label": "Complication 5", "value": "11" }
+        ]
+      }
     ]
   },
   {

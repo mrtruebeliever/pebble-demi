@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.10.0
+
+- **Tile card.** *Tap on the watch* has a fifth choice, *Card with tiles*: a shake squeezes the
+  face into one row at the top (hours, a vertical bar, minutes) and fills the rest of the screen
+  with a card of five tiles you pick in a new settings section. Tiles 1–3 form the bottom row;
+  the top row is the song with its album art while one plays (*Current song on top*), else tiles
+  4 and 5. Each tile shows an icon, the value in a large font and a label. The song row's album art is
+  80 × 80 there (the small now-playing card keeps 56).
+- **All five complications.** The Pebble app lets you pick five; the tiles can show every one of
+  them (the bottom widget row keeps 1–3). Under a complication's value the tile names what it is
+  about, taken from the same source: the event's name under its start time, the activity under a
+  Kimai timer, else the reading's own name. A second subject from the source becomes a third
+  line: the Kimai project, or where an event takes place. Its icon then gives way where the row
+  is too short for all of it.
+- **Complication icons.** Demi asks each plugin for a 20 × 20 icon and shows it in the tile; when
+  a plugin draws none, Demi picks one of its own from the source's name (battery, calendar,
+  timer, weather, steps, heart rate, calories, distance, sun).
+- A battery tile draws the battery filled to its level, for the watch and for a phone-battery
+  complication alike (read from its "43%").
+- Tiles fit their content: a value too wide for its tile gets a smaller font, a word value wraps
+  onto two lines, and a label too long becomes its first word.
+
 ## 1.9.0
 
 - **Complications.** Three new choices for the bottom slots, *Complication 1–3*, show the first

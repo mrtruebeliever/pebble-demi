@@ -1,7 +1,7 @@
 {
   "name": "demi",
   "author": "mrtruebeliever",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "license": "MIT",
   "keywords": [
     "pebble-app"
@@ -76,12 +76,36 @@
       "COMPL_1",
       "COMPL_2",
       "COMPL_3",
+      "COMPL_4",
+      "COMPL_5",
       "MUSIC_TITLE",
       "MUSIC_ARTIST",
       "MUSIC_ART_W",
       "MUSIC_ART_H",
       "MUSIC_ART_PALETTE",
-      "MUSIC_ART_PIXELS"
+      "MUSIC_ART_PIXELS",
+      "COMPL_LABEL_1",
+      "COMPL_LABEL_2",
+      "COMPL_LABEL_3",
+      "COMPL_LABEL_4",
+      "COMPL_LABEL_5",
+      "CARD_MUSIC",
+      "CARD_TILE_1",
+      "CARD_TILE_2",
+      "CARD_TILE_3",
+      "CARD_TILE_4",
+      "CARD_TILE_5",
+      "COMPL_KINDS",
+      "COMPL_ICON_SLOT",
+      "COMPL_ICON_W",
+      "COMPL_ICON_H",
+      "COMPL_ICON_PALETTE",
+      "COMPL_ICON_PIXELS",
+      "COMPL_DETAIL_1",
+      "COMPL_DETAIL_2",
+      "COMPL_DETAIL_3",
+      "COMPL_DETAIL_4",
+      "COMPL_DETAIL_5"
     ],
     "resources": {
       "media": [

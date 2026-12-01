@@ -41,7 +41,13 @@
 #define PERSIST_COMPL_1         41  // complication texts, one key per slot
 #define PERSIST_COMPL_2         42
 #define PERSIST_COMPL_3         43
-#define PERSIST_COMPL_TIME      44  // shared staleness timestamp for the three
+#define PERSIST_COMPL_TIME      44  // shared staleness timestamp for all five
+#define PERSIST_COMPL_4         45
+#define PERSIST_COMPL_5         46
+#define PERSIST_CARD_TILES      47  // CARD_TILES bytes, one WIDGET_* per tile
+#define PERSIST_CARD_MUSIC      48
+#define PERSIST_COMPL_KINDS     49  // COMPL_COUNT bytes, one COMPL_KIND_* each
+#define PERSIST_COMPL_LABEL_1   50  // 50..54: the name of each complication
 
 // Layout modes: hours above minutes with a horizontal bar between them, hours
 // beside minutes split by a vertical bar, or hours beside minutes framed by two
@@ -65,12 +71,31 @@
 #define WIDGET_COMPL_1  7
 #define WIDGET_COMPL_2  8
 #define WIDGET_COMPL_3  9
-#define WIDGET_COUNT    10
+#define WIDGET_COMPL_4  10  // only offered for the shake card's tiles
+#define WIDGET_COMPL_5  11
+#define WIDGET_COUNT    12
 
 // How many complication slots Demi shows, and the room for each one's text.
 // Plugins promise about 7 characters for a shortText; the rest is headroom.
-#define COMPL_COUNT     3
+#define COMPL_COUNT     5   // all the Pebble app lets you pick
 #define COMPL_TEXT_LEN  16
+
+// What a complication is, as far as the phone can tell from its source's
+// name: picks one of Demi's own icons when the plugin sends no icon itself.
+#define COMPL_KIND_NONE      0
+#define COMPL_KIND_BATTERY   1
+#define COMPL_KIND_EVENT     2
+#define COMPL_KIND_TIMER     3
+#define COMPL_KIND_WEATHER   4
+#define COMPL_KIND_STEPS     5
+#define COMPL_KIND_HEART     6
+#define COMPL_KIND_CALORIES  7
+#define COMPL_KIND_DISTANCE  8
+#define COMPL_KIND_SUN       9
+#define COMPL_KIND_COUNT     10
+
+// A plugin's own icon for a complication, asked for at this size.
+#define COMPL_ICON_SIZE  20
 
 // A stored complication is only shown this long after it arrived: past that,
 // the phone has been gone too long for "next event" or "phone battery" to
@@ -80,9 +105,10 @@
 // Room for the now-playing title and artist (the phone clips them to fit).
 #define MUSIC_TEXT_LEN  64
 
-// Album art in the now-playing card: the phone asks the plugin for a bitmap of
-// this size (4-bit palette), and the watch refuses anything larger.
-#define MUSIC_ART_SIZE  56
+// Album art: the phone asks the plugin for a bitmap of 56 px for the small
+// now-playing card and 80 px for the tile card's song row (4-bit palette), and
+// the watch refuses anything larger than the latter.
+#define MUSIC_ART_SIZE  80
 
 // How much detail sits beside the progressbar.
 #define PROGRESS_INFO_NONE  0
@@ -154,7 +180,12 @@
 #define TAP_SECONDS  1
 #define TAP_DATE     2
 #define TAP_MUSIC    3  // the song playing on the phone (music/track, Android)
-#define TAP_COUNT    4
+#define TAP_CARD     4  // a card of tiles, with the song on top when one plays
+#define TAP_COUNT    5
+
+// The shake card: tiles 1-3 always form the bottom row; the top row is the
+// song when the card shows music and one is playing, else tiles 4 and 5.
+#define CARD_TILES   5
 
 // Whether a tap also expands the progressbars to icon + value, for wearers who
 // keep the bars bare but still want the numbers on demand.
@@ -283,7 +314,7 @@ typedef struct {
   int    goal_kcal;
   int    goal_dist_m;    // meters, whichever unit the user typed it in
   bool   pace_mark;      // draw "where you normally are by now" on the track
-  int    tap_mode;       // TAP_OFF / TAP_SECONDS / TAP_DATE / TAP_MUSIC
+  int    tap_mode;       // TAP_OFF / TAP_SECONDS / TAP_DATE / TAP_MUSIC / TAP_CARD
   bool   tap_bars;       // a tap also reveals the bars' icon + value
   int    theme;          // THEME_DARK / THEME_LIGHT
   int    weather_temp;       // WEATHER_TEMP_NONE until first fetch
@@ -295,6 +326,11 @@ typedef struct {
   int    custom2_value;      // CUSTOM_VALUE_NONE until first fetch, else 0-100
   int    custom2_icon;       // CUSTOM_ICON_*
   char   compl_text[COMPL_COUNT][COMPL_TEXT_LEN];  // "" = nothing to show
+  char   compl_label[COMPL_COUNT][COMPL_TEXT_LEN]; // what the reading is, for a tile
+  char   compl_detail[COMPL_COUNT][COMPL_TEXT_LEN]; // a third line ("" = none): the project
+  uint8_t compl_kind[COMPL_COUNT];          // COMPL_KIND_*, for an icon
+  uint8_t card_tiles[CARD_TILES]; // WIDGET_* per tile of the shake card
+  bool   card_music;              // the shake card's top row is the song
   char   music_title[MUSIC_TEXT_LEN];   // "" = nothing playing
   char   music_artist[MUSIC_TEXT_LEN];
 } DemiConfig;
@@ -314,6 +350,10 @@ void config_save(void);
 // The current song's album art, or NULL when there is none (or on a watch
 // without colour). Owned by config.c; valid until the next inbox message.
 GBitmap *config_music_art(void);
+
+// A complication's icon as its plugin drew it, or NULL (then compl_kind picks
+// one of Demi's). Owned by config.c.
+GBitmap *config_compl_icon(int slot);
 
 // AppMessage inbox handler: applies incoming settings + weather, then redraws.
 void config_inbox_received(DictionaryIterator *iter, void *context);

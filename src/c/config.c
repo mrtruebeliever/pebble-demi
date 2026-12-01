@@ -120,7 +120,12 @@ static int32_t sun_minutes_or_none(int32_t v) {
 }
 
 static const uint32_t COMPL_PERSIST_KEYS[COMPL_COUNT] = {
-  PERSIST_COMPL_1, PERSIST_COMPL_2, PERSIST_COMPL_3
+  PERSIST_COMPL_1, PERSIST_COMPL_2, PERSIST_COMPL_3, PERSIST_COMPL_4, PERSIST_COMPL_5
+};
+
+// The shake card's tiles until the user picks their own.
+static const uint8_t DEFAULT_CARD_TILES[CARD_TILES] = {
+  WIDGET_DATE, WIDGET_WEATHER, WIDGET_BATTERY, WIDGET_HEART, WIDGET_SUN
 };
 
 // Copies a string tuple into a fixed buffer, always terminated. Anything that
@@ -148,34 +153,28 @@ static void clear_music_art(void) {
   }
 }
 
-// Builds the album art from a 4-bit palettised bitmap as the plugin API sends
-// it: rows of ceil(w / 2) bytes, and a palette of GColor8 bytes. A width of 0
-// means "no art". Black-and-white watches never get art (the phone doesn't ask
-// for it), but ignore it here too.
-static void set_music_art(DictionaryIterator *iter) {
-  Tuple *tw = dict_find(iter, MESSAGE_KEY_MUSIC_ART_W);
-  if (!tw) return;
-  clear_music_art();
+// Builds a bitmap from a 4-bit palettised image as the plugin API sends it:
+// rows of ceil(w / 2) bytes, and a palette of GColor8 bytes. NULL when the
+// tuples are missing, malformed or larger than max, and always on a watch
+// without colour (the phone doesn't send any there).
+static GBitmap *palette_bitmap(int w, int h, const Tuple *pal, const Tuple *px, int max) {
 #if defined(PBL_COLOR)
-  Tuple *th = dict_find(iter, MESSAGE_KEY_MUSIC_ART_H);
-  Tuple *pal = dict_find(iter, MESSAGE_KEY_MUSIC_ART_PALETTE);
-  Tuple *px = dict_find(iter, MESSAGE_KEY_MUSIC_ART_PIXELS);
-  int w = tuple_int(tw), h = th ? tuple_int(th) : 0;
-  if (w <= 0 || h <= 0 || w > MUSIC_ART_SIZE || h > MUSIC_ART_SIZE || !pal || !px) return;
-  if (pal->type != TUPLE_BYTE_ARRAY || px->type != TUPLE_BYTE_ARRAY) return;
-  if (pal->length == 0 || pal->length > 16) return;
+  if (w <= 0 || h <= 0 || w > max || h > max || !pal || !px) return NULL;
+  if (pal->type != TUPLE_BYTE_ARRAY || px->type != TUPLE_BYTE_ARRAY) return NULL;
+  if (pal->length == 0 || pal->length > 16) return NULL;
 
   // The bitmap keeps pointing at its palette, so it gets a copy of its own.
   uint8_t *palette = malloc(16);
-  if (!palette) return;
+  if (!palette) return NULL;
   memset(palette, 0, 16);
   memcpy(palette, pal->value->data, pal->length);
   GBitmap *bmp = gbitmap_create_blank_with_palette(GSize(w, h), GBitmapFormat4BitPalette,
                                                    (GColor *)palette, true);
   if (!bmp) {
-    APP_LOG(APP_LOG_LEVEL_WARNING, "art bitmap failed, heap free %d", (int)heap_bytes_free());
+    APP_LOG(APP_LOG_LEVEL_WARNING, "bitmap %dx%d failed, heap free %d", w, h,
+            (int)heap_bytes_free());
     free(palette);
-    return;
+    return NULL;
   }
   // Rows are packed on the wire but padded in memory to whatever the watch wants.
   uint16_t wire = (w + 1) / 2;
@@ -186,8 +185,45 @@ static void set_music_art(DictionaryIterator *iter) {
     if (off + wire > px->length) break;
     memcpy(data + row * stride, px->value->data + off, wire);
   }
-  s_music_art = bmp;
+  return bmp;
+#else
+  return NULL;
 #endif
+}
+
+// The album art. A width of 0 means "no art".
+static void set_music_art(DictionaryIterator *iter) {
+  Tuple *tw = dict_find(iter, MESSAGE_KEY_MUSIC_ART_W);
+  if (!tw) return;
+  clear_music_art();
+  Tuple *th = dict_find(iter, MESSAGE_KEY_MUSIC_ART_H);
+  s_music_art = palette_bitmap(tuple_int(tw), th ? tuple_int(th) : 0,
+                               dict_find(iter, MESSAGE_KEY_MUSIC_ART_PALETTE),
+                               dict_find(iter, MESSAGE_KEY_MUSIC_ART_PIXELS), MUSIC_ART_SIZE);
+}
+
+// Complication icons, one message per slot; a width of 0 clears the slot's.
+static GBitmap *s_compl_icon[COMPL_COUNT];
+
+GBitmap *config_compl_icon(int slot) {
+  return (slot >= 0 && slot < COMPL_COUNT) ? s_compl_icon[slot] : NULL;
+}
+
+static void set_compl_icon(DictionaryIterator *iter) {
+  Tuple *ts = dict_find(iter, MESSAGE_KEY_COMPL_ICON_SLOT);
+  Tuple *tw = dict_find(iter, MESSAGE_KEY_COMPL_ICON_W);
+  if (!ts || !tw) return;
+  int slot = tuple_int(ts);
+  if (slot < 0 || slot >= COMPL_COUNT) return;
+  if (s_compl_icon[slot]) {
+    gbitmap_destroy(s_compl_icon[slot]);
+    s_compl_icon[slot] = NULL;
+  }
+  Tuple *th = dict_find(iter, MESSAGE_KEY_COMPL_ICON_H);
+  s_compl_icon[slot] = palette_bitmap(tuple_int(tw), th ? tuple_int(th) : 0,
+                                      dict_find(iter, MESSAGE_KEY_COMPL_ICON_PALETTE),
+                                      dict_find(iter, MESSAGE_KEY_COMPL_ICON_PIXELS),
+                                      COMPL_ICON_SIZE);
 }
 
 // Loads settings from persist storage, using defaults for missing keys.
@@ -225,6 +261,8 @@ void config_load(void) {
   s_config.custom1_icon      = CUSTOM_ICON_GAUGE;
   s_config.custom2_value     = CUSTOM_VALUE_NONE;
   s_config.custom2_icon      = CUSTOM_ICON_GAUGE;
+  memcpy(s_config.card_tiles, DEFAULT_CARD_TILES, CARD_TILES);
+  s_config.card_music        = true;
 
   // Restore the last weather snapshot unless it has gone stale. A negative age
   // means the clock moved backwards, which makes the timestamp untrustworthy.
@@ -251,7 +289,24 @@ void config_load(void) {
   // Complications come back from storage so a relaunched face (every return
   // from an app) shows them at once, instead of an empty slot until the phone
   // has re-read every source.
-  for (int i = 0; i < COMPL_COUNT; i++) s_config.compl_text[i][0] = 0;
+  memset(s_config.compl_kind, COMPL_KIND_NONE, COMPL_COUNT);
+  if (persist_exists(PERSIST_COMPL_KINDS)) {
+    uint8_t kinds[COMPL_COUNT];
+    if (persist_read_data(PERSIST_COMPL_KINDS, kinds, COMPL_COUNT) == COMPL_COUNT) {
+      for (int i = 0; i < COMPL_COUNT; i++) {
+        if (kinds[i] < COMPL_KIND_COUNT) s_config.compl_kind[i] = kinds[i];
+      }
+    }
+  }
+  for (int i = 0; i < COMPL_COUNT; i++) {
+    s_config.compl_text[i][0] = 0;
+    s_config.compl_label[i][0] = 0;
+    s_config.compl_detail[i][0] = 0;   // not stored: it comes with the next reading
+    // A label says what a reading is, which stays true however old it gets.
+    if (persist_exists(PERSIST_COMPL_LABEL_1 + i)) {
+      persist_read_string(PERSIST_COMPL_LABEL_1 + i, s_config.compl_label[i], COMPL_TEXT_LEN);
+    }
+  }
   if (persist_exists(PERSIST_COMPL_TIME)) {
     int age = (int)time(NULL) - persist_read_int(PERSIST_COMPL_TIME);
     if (age >= 0 && age < COMPL_MAX_AGE_S) {
@@ -350,6 +405,17 @@ void config_load(void) {
   if (persist_exists(PERSIST_TAP_BARS)) {
     s_config.tap_bars = persist_read_bool(PERSIST_TAP_BARS);
   }
+  if (persist_exists(PERSIST_CARD_TILES)) {
+    uint8_t tiles[CARD_TILES];
+    if (persist_read_data(PERSIST_CARD_TILES, tiles, CARD_TILES) == CARD_TILES) {
+      for (int i = 0; i < CARD_TILES; i++) {
+        if (tiles[i] < WIDGET_COUNT) s_config.card_tiles[i] = tiles[i];
+      }
+    }
+  }
+  if (persist_exists(PERSIST_CARD_MUSIC)) {
+    s_config.card_music = persist_read_bool(PERSIST_CARD_MUSIC);
+  }
   if (persist_exists(PERSIST_THEME)) {
     set_enum(&s_config.theme, persist_read_int(PERSIST_THEME), THEME_COUNT);
   }
@@ -395,6 +461,8 @@ void config_save(void) {
   persist_write_bool(PERSIST_PACE_MARK, s_config.pace_mark);
   persist_write_int(PERSIST_TAP_MODE, s_config.tap_mode);
   persist_write_bool(PERSIST_TAP_BARS, s_config.tap_bars);
+  persist_write_data(PERSIST_CARD_TILES, s_config.card_tiles, CARD_TILES);
+  persist_write_bool(PERSIST_CARD_MUSIC, s_config.card_music);
   persist_write_int(PERSIST_THEME, s_config.theme);
   persist_write_int(PERSIST_LANGUAGE, s_lang_pref);   // keep AUTO as AUTO
   persist_write_int(PERSIST_CLOCK_SCHEME, s_config.clock_scheme);
@@ -511,6 +579,21 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
     s_config.tap_bars = (tuple_int(t) != 0);
     settings_changed = true;
   }
+  const uint32_t tile_keys[CARD_TILES] = {
+    MESSAGE_KEY_CARD_TILE_1, MESSAGE_KEY_CARD_TILE_2, MESSAGE_KEY_CARD_TILE_3,
+    MESSAGE_KEY_CARD_TILE_4, MESSAGE_KEY_CARD_TILE_5
+  };
+  for (int i = 0; i < CARD_TILES; i++) {
+    if ((t = dict_find(iter, tile_keys[i]))) {
+      int v = tuple_int(t);
+      s_config.card_tiles[i] = (v >= 0 && v < WIDGET_COUNT) ? v : WIDGET_NONE;
+      settings_changed = true;
+    }
+  }
+  if ((t = dict_find(iter, MESSAGE_KEY_CARD_MUSIC))) {
+    s_config.card_music = (tuple_int(t) != 0);
+    settings_changed = true;
+  }
   if ((t = dict_find(iter, MESSAGE_KEY_THEME))) {
     set_enum(&s_config.theme, tuple_int(t), THEME_COUNT);
     settings_changed = true;
@@ -578,7 +661,16 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
   // Storage is only written when a text actually changed, since sources such
   // as the phone's battery repeat the same reading on every refresh.
   const uint32_t compl_keys[COMPL_COUNT] = {
-    MESSAGE_KEY_COMPL_1, MESSAGE_KEY_COMPL_2, MESSAGE_KEY_COMPL_3
+    MESSAGE_KEY_COMPL_1, MESSAGE_KEY_COMPL_2, MESSAGE_KEY_COMPL_3,
+    MESSAGE_KEY_COMPL_4, MESSAGE_KEY_COMPL_5
+  };
+  const uint32_t label_keys[COMPL_COUNT] = {
+    MESSAGE_KEY_COMPL_LABEL_1, MESSAGE_KEY_COMPL_LABEL_2, MESSAGE_KEY_COMPL_LABEL_3,
+    MESSAGE_KEY_COMPL_LABEL_4, MESSAGE_KEY_COMPL_LABEL_5
+  };
+  const uint32_t detail_keys[COMPL_COUNT] = {
+    MESSAGE_KEY_COMPL_DETAIL_1, MESSAGE_KEY_COMPL_DETAIL_2, MESSAGE_KEY_COMPL_DETAIL_3,
+    MESSAGE_KEY_COMPL_DETAIL_4, MESSAGE_KEY_COMPL_DETAIL_5
   };
   bool compl_changed = false;
   for (int i = 0; i < COMPL_COUNT; i++) {
@@ -590,6 +682,17 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
         persist_write_string(COMPL_PERSIST_KEYS[i], text);
       }
       compl_changed = true;
+    }
+    if ((t = dict_find(iter, detail_keys[i]))) {
+      copy_text(s_config.compl_detail[i], COMPL_TEXT_LEN, t);
+    }
+    if ((t = dict_find(iter, label_keys[i]))) {
+      char label[COMPL_TEXT_LEN];
+      copy_text(label, sizeof(label), t);
+      if (strcmp(label, s_config.compl_label[i]) != 0) {
+        strcpy(s_config.compl_label[i], label);
+        persist_write_string(PERSIST_COMPL_LABEL_1 + i, label);
+      }
     }
   }
   // The timestamp is refreshed even when nothing changed: an unchanged reading
@@ -605,6 +708,16 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
     copy_text(s_config.music_artist, MUSIC_TEXT_LEN, t);
   }
   set_music_art(iter);
+  set_compl_icon(iter);
+  if ((t = dict_find(iter, MESSAGE_KEY_COMPL_KINDS)) && t->type == TUPLE_BYTE_ARRAY) {
+    bool changed = false;
+    const uint8_t *kinds = (const uint8_t *)t->value;   // the bytes start at value
+    for (int i = 0; i < COMPL_COUNT && i < (int)t->length; i++) {
+      uint8_t k = kinds[i] < COMPL_KIND_COUNT ? kinds[i] : COMPL_KIND_NONE;
+      if (k != s_config.compl_kind[i]) { s_config.compl_kind[i] = k; changed = true; }
+    }
+    if (changed) persist_write_data(PERSIST_COMPL_KINDS, s_config.compl_kind, COMPL_COUNT);
+  }
 
   if (settings_changed) {
     config_save();
