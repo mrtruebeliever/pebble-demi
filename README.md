@@ -74,8 +74,8 @@ Open the watchface settings in the Pebble app to configure:
 | **Goals** | Step, calorie and distance targets — where each bar reaches 100%. `0` means "use my own daily average" |
 | **Usual pace** | on / off — a mark on the bar showing where you normally stand at this time of day — default off |
 | **Distance unit** | Automatic (the watch's own setting) / Kilometres / Miles — default automatic |
-| **Tap on the watch** | Nothing / Seconds / Full date / Current song (Android) — default nothing |
-| **Show icon and value on tap** | on / off — a tap also expands the bars to icon + value, for a face kept bare — default off |
+| **Shaking shows** | Nothing / Seconds / Full date / Current song (Android) / Card with tiles — default nothing |
+| **Show icon and value on a shake** | on / off — a shake also expands the bars to icon + value, for a face kept bare (hidden with the tile card) — default off |
 | **Language** (date + settings page) | Automatic (watch language) / English / Nederlands / Français / Deutsch / Español — default automatic |
 | **Temperature unit** | Celsius / Fahrenheit |
 | **Weather icon in accent color** | on / off (off = per-condition colors) — default off |
@@ -83,6 +83,16 @@ Open the watchface settings in the Pebble app to configure:
 The **battery** widget is a graphical glyph filled proportionally to the charge level
 (accent fill, red below 20%, lightning bolt while charging), optionally followed by the
 percentage. The middle slot is skipped automatically if it would overlap a neighbour.
+
+## Settings preview
+
+The top of the settings page draws the face as your choices make it: theme, accent colour,
+contrast, layout, bars and the widget row, redrawn on every change before you save. It stays in
+view while you scroll (tap it to enlarge it) and takes your watch's shape. With a card chosen under
+**Shaking shows**, a button beside it switches to the card — the song card, or the strip and
+the tile card with your tiles — and changing a card setting shows the card by itself. It is drawn in the
+page, which may load nothing from the network, so it uses the phone's condensed font rather than
+Rajdhani, and its readings are examples.
 
 ## Themes
 
@@ -240,7 +250,7 @@ narrow bottom of the Round 2, the right slot is left out.
 
 ## Now playing
 
-With **Tap on the watch** set to **Current song**, a shake raises a card from the bottom of the
+With **Shaking shows** set to **Current song**, a shake raises a card from the bottom of the
 face for five seconds: the album art on the left (56 × 56), the title on up to two lines, and the
 artist in the accent colour. Like a Timeline Quick View, the card takes its room rather than
 covering the face: the clock, bars and widget row shrink into what is left above it, and slide
@@ -255,7 +265,7 @@ needs the optional **ReadMusic** permission, asked for the first time it is used
 
 ## Tile card
 
-With **Tap on the watch** set to **Card with tiles**, a shake turns the face into a single
+With **Shaking shows** set to **Card with tiles**, a shake turns the face into a single
 row at the top, hours and minutes either side of a vertical progress bar, and fills the rest
 of the screen with a card for eight seconds (another shake closes it sooner):
 
@@ -297,15 +307,15 @@ asks about it the first time Demi fetches it.
 Two independent settings decide what a tap does, and a tap is only listened for when at
 least one of them is on:
 
-- **Tap on the watch** (nothing / seconds / full date) replaces the bottom widget row for
+- **Shaking shows** (nothing / seconds / full date) replaces the bottom widget row for
   five seconds; **current song** raises the now-playing card instead, and **card with
   tiles** the tile card (see above).
-- **Show icon and value on tap** temporarily expands the progress bars to icon + value. It
+- **Show icon and value on a shake** temporarily expands the progress bars to icon + value. It
   earns its place when "beside the bar" is set to nothing or icon-only: the face stays as
   bare as you wanted it, and still gives up the numbers when you ask. The track shortens to
   make room, exactly as it would if the detail were permanent.
 
-With **Tap on the watch** set to seconds or the full date, the seconds tick live (the watch
+With **Shaking shows** set to seconds or the full date, the seconds tick live (the watch
 drops to second-unit ticks only for those five seconds), the date does not. The date reads `TH 13 AUG 2026`,
 using three-letter ASCII month abbreviations in the configured language, since the small
 font carries printable ASCII and `°` only, no accented glyphs. Off by default: an unexpected reveal on

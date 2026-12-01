@@ -24,8 +24,8 @@ var EN = {
   'Vakje 3': 'Tile 3',
   'Vakje 4': 'Tile 4',
   'Vakje 5': 'Tile 5',
-  'Met "Kaart met vakjes" bij tikken toont een schudden een kaart onderaan. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5.':
-    'With "Card with tiles" chosen for a tap, a shake raises a card at the bottom. Tiles 1 to 3 form the bottom row. While music plays the song sits above them; otherwise tiles 4 and 5.',
+  'Kies "Kaart met vakjes" bij "Schudden toont": dan verschijnt bij schudden een kaart. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5.':
+    'Choose "Card with tiles" under "Shaking shows" and a shake raises a card. Tiles 1 to 3 form the bottom row. While music plays the song sits above them; otherwise tiles 4 and 5.',
   'Huidig nummer (Android)': 'Current song (Android)',
   'Complications zijn de waarden die je in de Pebble-app kiest onder Instellingen → Plugins → Complications, in die volgorde.':
     'Complications are the readings you pick in the Pebble app under Settings → Plugins → Complications, in that order.',
@@ -57,9 +57,10 @@ var EN = {
     'Dark (white on black)',
   'Licht (zwart op wit)':
     'Light (black on white)',
-  'Toon icoon en waarde bij tik': 'Show icon and value on tap',
-  'Als je hierboven "Niets" of "Alleen icoon" koos, laat een tik op de pols de verborgen details vijf seconden zien.':
-    'If you chose "Nothing" or "Icon only" above, a tap on the wrist shows the hidden details for five seconds.',
+  'Toon icoon en waarde bij schudden':
+    'Show icon and value on a shake',
+  'Als je hierboven "Niets" of "Alleen icoon" koos, laat schudden de verborgen details vijf seconden zien.':
+    'If you chose "Nothing" or "Icon only" above, a shake shows the hidden details for five seconds.',
   'Uiterlijk': 'Appearance',
   'Accentkleur': 'Accent colour',
   'Indeling': 'Layout',
@@ -67,9 +68,10 @@ var EN = {
   'Horizontaal (verticale bar)': 'Horizontal (vertical bar)',
   'Horizontaal (twee bars)': 'Horizontal (two bars)',
   '24-uurs klok': '24-hour clock',
-  'Tik op het horloge toont': 'A tap on the watch shows',
-  'Een tik op de pols vervangt de widgetrij vijf seconden lang.':
-    'A tap on the wrist replaces the widget row for five seconds.',
+  'Schudden toont':
+    'Shaking shows',
+  'Een korte beweging van de pols (of een tik ertegen) vervangt de widgetrij vijf seconden lang, of toont een kaart.':
+    'A flick of the wrist (or a tap against it) replaces the widget row for five seconds, or raises a card.',
   'Seconden': 'Seconds',
   'Volledige datum': 'Full date',
   'Progressbar': 'Progress bar',
@@ -142,8 +144,8 @@ var FR = {
   'Vakje 3': 'Case 3',
   'Vakje 4': 'Case 4',
   'Vakje 5': 'Case 5',
-  'Met "Kaart met vakjes" bij tikken toont een schudden een kaart onderaan. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5.':
-    'Avec « Carte à cases » pour le tapotement, secouer fait monter une carte en bas. Les cases 1 à 3 forment la rangée du bas. Pendant la musique, le morceau est au-dessus ; sinon les cases 4 et 5.',
+  'Kies "Kaart met vakjes" bij "Schudden toont": dan verschijnt bij schudden een kaart. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5.':
+    'Choisissez « Carte à cases » sous « Secouer affiche » et secouer fait monter une carte. Les cases 1 à 3 forment la rangée du bas. Pendant la musique, le morceau est au-dessus ; sinon les cases 4 et 5.',
   'Huidig nummer (Android)': 'Morceau en cours (Android)',
   'Complications zijn de waarden die je in de Pebble-app kiest onder Instellingen → Plugins → Complications, in die volgorde.':
     "Les complications sont les valeurs choisies dans l'app Pebble sous Réglages → Plugins → Complications, dans cet ordre.",
@@ -175,9 +177,10 @@ var FR = {
     'Sombre (blanc sur noir)',
   'Licht (zwart op wit)':
     'Clair (noir sur blanc)',
-  'Toon icoon en waarde bij tik': 'Afficher l\'icône et la valeur en tapant',
-  'Als je hierboven "Niets" of "Alleen icoon" koos, laat een tik op de pols de verborgen details vijf seconden zien.':
-    'Si vous avez choisi « Rien » ou « Icône seule » ci-dessus, une tape sur le poignet affiche les détails masqués pendant cinq secondes.',
+  'Toon icoon en waarde bij schudden':
+    'Afficher l\'icône et la valeur en secouant',
+  'Als je hierboven "Niets" of "Alleen icoon" koos, laat schudden de verborgen details vijf seconden zien.':
+    'Si vous avez choisi « Rien » ou « Icône seule » ci-dessus, secouer affiche les détails masqués pendant cinq secondes.',
   'Uiterlijk': 'Apparence',
   'Accentkleur': 'Couleur d\'accent',
   'Indeling': 'Disposition',
@@ -185,9 +188,10 @@ var FR = {
   'Horizontaal (verticale bar)': 'Horizontal (barre verticale)',
   'Horizontaal (twee bars)': 'Horizontal (deux barres)',
   '24-uurs klok': 'Horloge 24 heures',
-  'Tik op het horloge toont': 'Une tape sur la montre affiche',
-  'Een tik op de pols vervangt de widgetrij vijf seconden lang.':
-    'Une tape sur le poignet remplace la rangée de widgets pendant cinq secondes.',
+  'Schudden toont':
+    'Secouer affiche',
+  'Een korte beweging van de pols (of een tik ertegen) vervangt de widgetrij vijf seconden lang, of toont een kaart.':
+    'Un petit coup de poignet (ou une tape) remplace la rangée de widgets pendant cinq secondes, ou affiche une carte.',
   'Seconden': 'Secondes',
   'Volledige datum': 'Date complète',
   'Progressbar': 'Barre de progression',
@@ -258,8 +262,8 @@ var DE = {
   'Vakje 3': 'Kachel 3',
   'Vakje 4': 'Kachel 4',
   'Vakje 5': 'Kachel 5',
-  'Met "Kaart met vakjes" bij tikken toont een schudden een kaart onderaan. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5.':
-    'Mit „Karte mit Kacheln“ beim Tippen zeigt Schütteln unten eine Karte. Kachel 1 bis 3 bilden die untere Reihe. Läuft Musik, steht der Titel darüber; sonst Kachel 4 und 5.',
+  'Kies "Kaart met vakjes" bij "Schudden toont": dan verschijnt bij schudden een kaart. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5.':
+    'Wähle „Karte mit Kacheln“ unter „Schütteln zeigt“, dann zeigt Schütteln eine Karte. Kachel 1 bis 3 bilden die untere Reihe. Läuft Musik, steht der Titel darüber; sonst Kachel 4 und 5.',
   'Huidig nummer (Android)': 'Aktueller Titel (Android)',
   'Complications zijn de waarden die je in de Pebble-app kiest onder Instellingen → Plugins → Complications, in die volgorde.':
     'Complications sind die Werte, die du in der Pebble-App unter Einstellungen → Plugins → Complications wählst, in dieser Reihenfolge.',
@@ -291,9 +295,10 @@ var DE = {
     'Dunkel (weiß auf schwarz)',
   'Licht (zwart op wit)':
     'Hell (schwarz auf weiß)',
-  'Toon icoon en waarde bij tik': 'Symbol und Wert beim Tippen zeigen',
-  'Als je hierboven "Niets" of "Alleen icoon" koos, laat een tik op de pols de verborgen details vijf seconden zien.':
-    'Wenn du oben „Nichts“ oder „Nur Symbol“ gewählt hast, zeigt ein Tippen aufs Handgelenk die verborgenen Angaben fünf Sekunden lang.',
+  'Toon icoon en waarde bij schudden':
+    'Symbol und Wert beim Schütteln zeigen',
+  'Als je hierboven "Niets" of "Alleen icoon" koos, laat schudden de verborgen details vijf seconden zien.':
+    'Wenn du oben „Nichts“ oder „Nur Symbol“ gewählt hast, zeigt Schütteln die verborgenen Details fünf Sekunden lang.',
   'Uiterlijk': 'Erscheinungsbild',
   'Accentkleur': 'Akzentfarbe',
   'Indeling': 'Layout',
@@ -301,9 +306,10 @@ var DE = {
   'Horizontaal (verticale bar)': 'Horizontal (vertikaler Balken)',
   'Horizontaal (twee bars)': 'Horizontal (zwei Balken)',
   '24-uurs klok': '24-Stunden-Uhr',
-  'Tik op het horloge toont': 'Tippen auf die Uhr zeigt',
-  'Een tik op de pols vervangt de widgetrij vijf seconden lang.':
-    'Ein Tippen aufs Handgelenk ersetzt die Widget-Zeile für fünf Sekunden.',
+  'Schudden toont':
+    'Schütteln zeigt',
+  'Een korte beweging van de pols (of een tik ertegen) vervangt de widgetrij vijf seconden lang, of toont een kaart.':
+    'Ein kurzes Schütteln des Handgelenks (oder ein Tippen dagegen) ersetzt die Widget-Reihe fünf Sekunden lang oder zeigt eine Karte.',
   'Seconden': 'Sekunden',
   'Volledige datum': 'Vollständiges Datum',
   'Progressbar': 'Fortschrittsbalken',
@@ -374,8 +380,8 @@ var ES = {
   'Vakje 3': 'Casilla 3',
   'Vakje 4': 'Casilla 4',
   'Vakje 5': 'Casilla 5',
-  'Met "Kaart met vakjes" bij tikken toont een schudden een kaart onderaan. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5.':
-    'Con «Tarjeta con casillas» al tocar, al agitar sube una tarjeta abajo. Las casillas 1 a 3 forman la fila inferior. Si suena música, la canción va encima; si no, las casillas 4 y 5.',
+  'Kies "Kaart met vakjes" bij "Schudden toont": dan verschijnt bij schudden een kaart. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5.':
+    'Elige «Tarjeta con casillas» en «Agitar muestra» y al agitar sube una tarjeta. Las casillas 1 a 3 forman la fila inferior. Si suena música, la canción va encima; si no, las casillas 4 y 5.',
   'Huidig nummer (Android)': 'Canción actual (Android)',
   'Complications zijn de waarden die je in de Pebble-app kiest onder Instellingen → Plugins → Complications, in die volgorde.':
     'Las complications son los valores que eliges en la app Pebble en Ajustes → Plugins → Complications, en ese orden.',
@@ -407,9 +413,10 @@ var ES = {
     'Oscuro (blanco sobre negro)',
   'Licht (zwart op wit)':
     'Claro (negro sobre blanco)',
-  'Toon icoon en waarde bij tik': 'Mostrar icono y valor al tocar',
-  'Als je hierboven "Niets" of "Alleen icoon" koos, laat een tik op de pols de verborgen details vijf seconden zien.':
-    'Si arriba elegiste «Nada» o «Solo icono», un toque en la muñeca muestra los detalles ocultos durante cinco segundos.',
+  'Toon icoon en waarde bij schudden':
+    'Mostrar icono y valor al agitar',
+  'Als je hierboven "Niets" of "Alleen icoon" koos, laat schudden de verborgen details vijf seconden zien.':
+    'Si arriba elegiste «Nada» o «Solo icono», agitar muestra los detalles ocultos durante cinco segundos.',
   'Uiterlijk': 'Apariencia',
   'Accentkleur': 'Color de acento',
   'Indeling': 'Disposición',
@@ -417,9 +424,10 @@ var ES = {
   'Horizontaal (verticale bar)': 'Horizontal (barra vertical)',
   'Horizontaal (twee bars)': 'Horizontal (dos barras)',
   '24-uurs klok': 'Reloj de 24 horas',
-  'Tik op het horloge toont': 'Un toque en el reloj muestra',
-  'Een tik op de pols vervangt de widgetrij vijf seconden lang.':
-    'Un toque en la muñeca sustituye la fila de widgets durante cinco segundos.',
+  'Schudden toont':
+    'Agitar muestra',
+  'Een korte beweging van de pols (of een tik ertegen) vervangt de widgetrij vijf seconden lang, of toont een kaart.':
+    'Un giro de muñeca (o un toque) sustituye la fila de widgets durante cinco segundos, o muestra una tarjeta.',
   'Seconden': 'Segundos',
   'Volledige datum': 'Fecha completa',
   'Progressbar': 'Barra de progreso',

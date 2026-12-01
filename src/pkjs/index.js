@@ -70,12 +70,437 @@ function customClay() {
     if (!tap) { return; }
     var items = ['CARD_MUSIC', 'CARD_TILE_1', 'CARD_TILE_2', 'CARD_TILE_3', 'CARD_TILE_4',
                  'CARD_TILE_5'].map(function (k) { return page.getItemByMessageKey(k); });
+    // Revealing the bars' icon and value does nothing there: the face is a
+    // single strip under the tile card.
+    var bars = page.getItemByMessageKey('TAP_BARS');
     function sync() {
       var on = String(tap.get()) === '4';   // TAP_CARD
       items.forEach(function (it) { if (it) { if (on) { it.show(); } else { it.hide(); } } });
+      if (bars) { if (on) { bars.hide(); } else { bars.show(); } }
     }
     tap.on('change', sync);
     sync();
+  });
+
+  // A live preview of the face at the top of the page, kept in view while
+  // scrolling (compact; a tap enlarges it). It redraws on every change, before
+  // anything is saved. An approximation drawn on a canvas -- the page may
+  // load nothing from the network, so no Rajdhani -- but with the watch's own
+  // colours, proportions and layouts (mirrors apply_layout and the clock_draw_*
+  // functions in demi.c). Readings are made-up examples.
+  page.on(page.EVENTS.AFTER_BUILD, function () {
+    var info = (page.meta && page.meta.activeWatchInfo) || {};
+    var platform = info.platform || 'emery';
+    var SIZES = { emery: [200, 228], gabbro: [260, 260], flint: [144, 168] };
+    var size = SIZES[platform] || SIZES.emery;
+    var W = size[0], H = size[1];
+    var round = platform === 'gabbro';
+    var bw = platform === 'flint';
+    var DAYS = [['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'], ['ZO', 'MA', 'DI', 'WO', 'DO', 'VR', 'ZA'],
+                ['DI', 'LU', 'MA', 'ME', 'JE', 'VE', 'SA'], ['SO', 'MO', 'DI', 'MI', 'DO', 'FR', 'SA'],
+                ['DO', 'LU', 'MA', 'MI', 'JU', 'VI', 'SA']];
+
+    // Fixed rather than sticky: the page's body is only a screen tall, so a
+    // sticky element would leave with it. A spacer keeps the first section
+    // from starting underneath.
+    var wrap = document.createElement('div');
+    wrap.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:100;display:flex;' +
+      'justify-content:center;padding:8px 0;background-color:#333;cursor:pointer;' +
+      'box-shadow:0 2px 6px rgba(0,0,0,0.5)';
+    var spacer = document.createElement('div');
+    var canvas = document.createElement('canvas');
+    var ratio = window.devicePixelRatio || 1;
+    canvas.width = W * ratio;
+    canvas.height = H * ratio;
+    canvas.style.borderRadius = round ? '50%' : '8px';
+    canvas.style.boxShadow = '0 0 0 3px #111';
+    var big = false;
+    function scale() {
+      var f = big ? Math.min(1.4, (window.innerWidth - 32) / W) : 0.55;
+      canvas.style.width = Math.round(W * f) + 'px';
+      canvas.style.height = Math.round(H * f) + 'px';
+      spacer.style.height = (Math.round(H * f) + 16) + 'px';
+    }
+    wrap.appendChild(canvas);
+    wrap.addEventListener('click', function () { big = !big; scale(); });
+
+    // A button beside the face switches the preview to the shake's card (for
+    // the two card settings), named with the page's own word for it.
+    var showCard = false;
+    var cardBtn = document.createElement('div');
+    cardBtn.style.cssText = 'position:absolute;right:12px;bottom:10px;padding:6px 10px;' +
+      'border-radius:14px;background:#555;color:#fff;font:600 13px sans-serif;display:none';
+    function cardWord() {
+      var tap = page.getItemByMessageKey('TAP_MODE');
+      var opts = (tap && tap.config && tap.config.options) || [];
+      for (var i = 0; i < opts.length; i++) {
+        if (String(opts[i].value) === '4') return String(opts[i].label).split(' ')[0];
+      }
+      return 'Card';
+    }
+    cardBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      showCard = !showCard;
+      draw();
+    });
+    wrap.appendChild(cardBtn);
+    document.body.insertBefore(spacer, document.body.firstChild);
+    document.body.insertBefore(wrap, document.body.firstChild);
+    scale();
+
+    function val(key, fallback) {
+      var it = page.getItemByMessageKey(key);
+      if (!it) return fallback;
+      var v = it.get();
+      return (v === undefined || v === null || v === '') ? fallback : v;
+    }
+    function num(key, fallback) { var n = parseInt(val(key, fallback), 10); return isNaN(n) ? fallback : n; }
+    function colour(key, fallback) {
+      var v = val(key, fallback);
+      if (typeof v === 'string') v = parseInt(v.replace('#', ''), 16);
+      return isNaN(v) ? fallback : v;
+    }
+
+    // Pebble colours: 2 bits per channel.
+    function hex(c) { return '#' + ('000000' + c.toString(16)).slice(-6); }
+    function q(c) { return [(c >> 16 & 255), (c >> 8 & 255), (c & 255)].map(function (x) { return Math.round(x / 85); }); }
+    function fromQ(a) { return hex((a[0] * 85 << 16) | (a[1] * 85 << 8) | (a[2] * 85)); }
+
+    function draw() {
+      var light = num('THEME', 0) === 1;
+      var bg = light ? '#ffffff' : '#000000';
+      var fg = light ? '#000000' : '#ffffff';
+      var fg2 = bw ? fg : (light ? '#555555' : '#aaaaaa');
+      var track = light ? '#aaaaaa' : '#555555';
+      // themed_accent: a too-bright accent darkens a step on white.
+      function themed(c) {
+        if (bw) return fg;
+        var a = q(c);
+        if (light && a[0] + 2 * a[1] + a[2] > 6) {
+          if (a[0] === a[1] && a[1] === a[2]) return '#555555';
+          a = a.map(function (x) { return x > 0 ? x - 1 : 0; });
+        }
+        return fromQ(a);
+      }
+      var accent = themed(colour('ACCENT_COLOR', 0x00ff7f));
+      var accent2 = val('ACCENT_2_ENABLE', false) ? themed(colour('ACCENT_COLOR_2', 0x00ffff)) : accent;
+      var scheme = num('CLOCK_SCHEME', 2);
+      var SCHEMES = [[fg, track], [fg, fg], [fg, fg2], [fg2, fg], [accent, fg], [fg, accent],
+                     [accent, track], [accent, fg2]];
+      var hc = bw ? fg : (SCHEMES[scheme] || SCHEMES[2])[0];
+      var mc = bw ? fg : (SCHEMES[scheme] || SCHEMES[2])[1];
+      var layout = num('LAYOUT_MODE', 0);
+      var infoMode = num('PROGRESS_INFO', 2);
+      var swap = !!val('PROGRESS_SWAP', false);
+
+      var now = new Date();
+      var h = now.getHours();
+      if (!val('CLOCK_24H', true)) h = h % 12 || 12;
+      var hours = String(h), minutes = ('0' + now.getMinutes()).slice(-2);
+
+      var g = canvas.getContext('2d');
+      g.setTransform(ratio, 0, 0, ratio, 0, 0);
+      g.fillStyle = bg;
+      g.fillRect(0, 0, W, H);
+
+      // The face's area (round: inset off the bezel), clock above a widget row.
+      var X = 0, Y = 0, FW = W, FH = H;
+      if (round) { X = 16; Y = 24; FW = W - 32; FH = H - 48; }
+      var songCard = showCard && num('TAP_MODE', 0) === 3;
+      if (songCard) FH -= 76;   // the song card's room, as the face gives it up
+      var bottomH = Math.floor(FH * 17 / 100);
+      var clockH = FH - bottomH;
+
+      function digits(text, cx, cy, em, colour2, bold) {
+        g.fillStyle = colour2;
+        g.font = (bold ? '700 ' : '300 ') + em + 'px sans-serif-condensed, "Roboto Condensed", "Arial Narrow", sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'alphabetic';
+        g.fillText(text, cx, cy + em * 0.36);   // cap middle on cy
+      }
+      function fitEm(text, em, maxW, bold) {
+        g.font = (bold ? '700 ' : '300 ') + em + 'px sans-serif-condensed, "Roboto Condensed", "Arial Narrow", sans-serif';
+        var w = g.measureText('00').width;
+        return w > maxW ? Math.floor(em * maxW / w) : em;
+      }
+      function rrect(x, y, w, hh, r, colour2) {
+        if (w <= 0 || hh <= 0) return;
+        g.fillStyle = colour2;
+        g.beginPath();
+        r = Math.min(r, w / 2, hh / 2);
+        g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + hh, r); g.arcTo(x + w, y + hh, x, y + hh, r);
+        g.arcTo(x, y + hh, x, y, r); g.arcTo(x, y, x + w, y, r); g.fill();
+      }
+      function smallText(text, x, y, colour2, align) {
+        g.fillStyle = colour2;
+        g.font = '700 17px sans-serif-condensed, "Roboto Condensed", "Arial Narrow", sans-serif';
+        g.textAlign = align || 'left';
+        g.textBaseline = 'middle';
+        g.fillText(text, x, y);
+        return g.measureText(text).width;
+      }
+      function gauge(x, cy, colour2) {   // stands in for the metric's icon
+        g.strokeStyle = colour2; g.lineWidth = 2;
+        g.beginPath(); g.arc(x + 9, cy, 7, 0, Math.PI * 2); g.stroke();
+        g.beginPath(); g.moveTo(x + 9, cy); g.lineTo(x + 13, cy - 4); g.stroke();
+      }
+      function hbar(x, y, w, hh, pct, colour2, sample) {
+        var side = infoMode === 2 ? 48 : infoMode === 1 ? 32 : 20;
+        var cy = y + hh / 2, tx = x + side, tw = w - 2 * side;
+        rrect(tx, cy - 3, tw, 6, 3, track);
+        var fw = tw * pct / 100;
+        rrect(swap ? tx + tw - fw : tx, cy - 3, fw, 6, 3, colour2);
+        if (infoMode >= 1) gauge(swap ? x + w - 22 : x + 4, cy, colour2);
+        if (infoMode === 2) smallText(sample, swap ? x + 4 : x + w - 4, cy, colour2, swap ? 'left' : 'right');
+      }
+      function vbar(cx, y, hh, pct, colour2) {
+        var side = infoMode === 2 ? 34 : infoMode === 1 ? 30 : 20;
+        var th = hh - 2 * side;
+        rrect(cx - 3, y + side, 6, th, 3, track);
+        var fh = th * pct / 100;
+        rrect(cx - 3, swap ? y + side + th - fh : y + side, 6, fh, 3, colour2);
+        if (infoMode >= 1) gauge(cx - 9, swap ? y + hh - 16 : y + 14, colour2);
+      }
+
+      var tapMode = num('TAP_MODE', 0);
+      var hasCard = tapMode === 3 || tapMode === 4;
+      cardBtn.style.display = hasCard ? 'block' : 'none';
+      cardBtn.textContent = showCard && hasCard ? 'Demi' : cardWord();
+      if (showCard && tapMode === 4) { tileCard(); return; }
+
+      if (layout === 1) {
+        var bl = FW / 2 - 3, br = FW / 2 + 3;
+        var em1 = fitEm('00', Math.floor(clockH * 0.4), bl - 16, true);
+        digits(hours, X + bl / 2, Y + clockH / 2, em1, hc, true);
+        digits(minutes, X + (br + FW) / 2, Y + clockH / 2, em1, mc, false);
+        vbar(X + FW / 2, Y, clockH, 64, accent);
+      } else if (layout === 2) {
+        var em2 = fitEm('00', Math.floor(clockH * 0.5), FW / 2 - 16, true);
+        digits(hours, X + FW / 4, Y + clockH / 2, em2, hc, true);
+        digits(minutes, X + FW - FW / 4, Y + clockH / 2, em2, mc, false);
+        hbar(X, Y + clockH * 0.25 - 14, FW, 28, 64, accent, '6.4k');
+        hbar(X, Y + clockH * 0.75 - 14, FW, 28, 82, accent2, '82%');
+      } else {
+        digits(hours, X + FW / 2, Y + clockH * 0.21, Math.floor(clockH * 0.54), hc, true);
+        digits(minutes, X + FW / 2, Y + clockH * 0.77, Math.floor(clockH * 0.49), mc, false);
+        hbar(X, Y + clockH * 0.5 - 14, FW, 28, 64, accent, '6.4k');
+      }
+
+      // The widget row: a divider, then left / middle / right.
+      var by = Y + FH - bottomH, cy = by + bottomH / 2;
+      var rx0 = X, rx1 = X + FW;
+      if (round) { var dy = H / 2 - cy, half = Math.sqrt(Math.max(0, 130 * 130 - dy * dy)) - 6; rx0 = W / 2 - half; rx1 = W / 2 + half; }
+      g.fillStyle = track;
+      g.fillRect(rx0, by, rx1 - rx0, 1);
+      var lang = num('LANGUAGE', 255);
+      if (!(lang >= 0 && lang < 5)) lang = 1;
+      function widget(type, x, align, measure) {
+        // Returns the width; draws only when measure is false.
+        var w = 0, t;
+        function txt(s, colour2) {
+          g.font = '700 17px sans-serif-condensed, "Roboto Condensed", "Arial Narrow", sans-serif';
+          var tw = g.measureText(s).width;
+          if (!measure) smallText(s, align === 'right' ? x - tw : x + w, cy, colour2 || fg2);
+          w += tw;
+        }
+        function box(colour2, label) {
+          if (!measure) {
+            var bx = align === 'right' ? x - 20 : x + w;
+            g.strokeStyle = colour2; g.lineWidth = 2;
+            g.strokeRect(bx + 1, cy - 8, 18, 16);
+            g.fillStyle = colour2; g.font = '700 11px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle';
+            g.fillText(label, bx + 10, cy + 1);
+          }
+          w += 20;
+        }
+        function batt() {   // outline, nub and an 82% fill, as the watch draws it
+          if (!measure) {
+            var bx = align === 'right' ? x - 24 : x + w;
+            g.strokeStyle = fg2; g.lineWidth = 1.5;
+            g.strokeRect(bx + 0.75, cy - 5.25, 21, 10.5);
+            g.fillStyle = fg2; g.fillRect(bx + 22, cy - 3, 2, 6);
+            g.fillStyle = accent; g.fillRect(bx + 2.5, cy - 3.5, 17 * 0.82, 7);
+          }
+          w += 24;
+        }
+        function dot(colour2) {
+          if (!measure) { g.fillStyle = colour2; g.beginPath(); g.arc((align === 'right' ? x - 9 : x + w + 9), cy, 6, 0, Math.PI * 2); g.fill(); }
+          w += 20;
+        }
+        if (align === 'right') {   // drawn right to left: last part first
+          if (type === 1) { box(accent, String(now.getDate())); x -= 25; txt(DAYS[lang][now.getDay()]); }
+          else if (type === 2) { txt('18°'); x -= g.measureText('18°').width + 1; dot(bw ? fg : (light ? '#0055aa' : '#55aaff')); }
+          else if (type === 3) { if (val('BATTERY_PCT', true)) { txt('82%'); x -= g.measureText('82%').width + 3; } batt(); }
+          else if (type === 4) { txt('72'); x -= g.measureText('72').width + 1; dot(bw ? fg : '#ff0000'); }
+          else if (type === 5) { txt('17:02'); x -= g.measureText('17:02').width + 1; dot(bw ? fg : '#ffaa00'); }
+          else if (type === 6) { txt('07:00'); x -= g.measureText('07:00').width + 1; dot(accent); }
+          else if (type >= 7) txt(['1:42', '43%', '13:00', '7.4k', '-'][type - 7] || '-');
+          return w;
+        }
+        if (type === 1) { txt(DAYS[lang][now.getDay()]); w += 5; box(accent, String(now.getDate())); }
+        else if (type === 2) { dot(bw ? fg : (light ? '#0055aa' : '#55aaff')); w += 1; txt('18°'); }
+        else if (type === 3) { batt(); if (val('BATTERY_PCT', true)) { w += 3; txt('82%'); } }
+        else if (type === 4) { dot(bw ? fg : '#ff0000'); w += 1; txt('72'); }
+        else if (type === 5) { dot(bw ? fg : '#ffaa00'); w += 1; txt('17:02'); }
+        else if (type === 6) { dot(accent); w += 1; txt('07:00'); }
+        else if (type >= 7) txt(['1:42', '43%', '13:00', '7.4k', '-'][type - 7] || '-');
+        return w;
+      }
+      var left = num('WIDGET_LEFT', 1), mid = num('WIDGET_MID', 0), right = num('WIDGET_RIGHT', 2);
+      var lw = left ? widget(left, rx0 + 4, 'left', false) : 0;
+      var rw = right ? widget(right, rx1 - 4, 'right', true) : 0;
+      if (right && rx1 - 4 - rw >= rx0 + 4 + lw + 6) widget(right, rx1 - 4, 'right', false);
+      if (mid) {
+        var mw = widget(mid, 0, 'left', true);
+        var mx = (rx0 + rx1 - mw) / 2;
+        if (mx >= rx0 + 4 + lw + 6 && mx + mw <= rx1 - 4 - rw - 6) widget(mid, mx, 'left', false);
+      }
+      if (songCard) {
+        var sTop = Y + FH;
+        g.fillStyle = bg; g.fillRect(0, sTop, W, 76);
+        g.fillStyle = accent; g.fillRect(0, sTop, W, 2);
+        song(0, sTop + 2, W, 74, 56);
+      }
+
+      // ---- the shake's cards (mirrors card_update_proc and draw_tall_tile) ----
+
+      // A made-up cover and song, as on the watch: art left, title, artist.
+      function song(x, y, w, hh, art) {
+        var mid2 = y + hh / 2;
+        var tx = x + 8, align = 'left';
+        if (round) {
+          tx = W / 2; align = 'center';
+        } else if (!bw) {
+          var a = Math.min(art, hh - 6), ay = mid2 - a / 2;
+          var grad = g.createLinearGradient(0, ay, 0, ay + a);
+          grad.addColorStop(0, '#ff5555'); grad.addColorStop(1, '#2a1060');
+          g.fillStyle = grad; g.fillRect(x + 8, ay, a, a);
+          g.fillStyle = '#ffdd55'; g.beginPath(); g.arc(x + 8 + a / 2, ay + a * 0.47, a * 0.21, 0, Math.PI * 2); g.fill();
+          g.fillStyle = '#000'; g.beginPath(); g.moveTo(x + 8, ay + a); g.lineTo(x + 8 + a * 0.3, ay + a * 0.7);
+          g.lineTo(x + 8 + a * 0.6, ay + a); g.fill();
+          tx = x + 8 + a + 8;
+        }
+        g.textAlign = align; g.textBaseline = 'middle';
+        g.fillStyle = fg; g.font = '700 17px sans-serif';
+        g.fillText('Golden Hour Drive', tx, mid2 - 9, round ? w - 40 : x + w - tx - 6);
+        g.fillStyle = accent; g.font = '700 13px sans-serif';
+        g.fillText('The Night Owls', tx, mid2 + 10, round ? w - 40 : x + w - tx - 6);
+      }
+
+      // What a tile shows: its label from the page's own option names (with a
+      // complication's name, "Complication 1 (Kimai: Elapsed)" -> "Elapsed"),
+      // and an example value.
+      function tileLabel(type) {
+        var it = page.getItemByMessageKey('CARD_TILE_1');
+        var opts = (it && it.config && it.config.options) || [];
+        for (var i = 0; i < opts.length; i++) {
+          if (String(opts[i].value) === String(type)) {
+            var l = String(opts[i].label), m = /\(([^)]*)\)/.exec(l);
+            if (m) { var parts = m[1].split(': '); return parts[parts.length - 1]; }
+            return l;
+          }
+        }
+        return '';
+      }
+      function tileIcon(type, cx, cy) {
+        if (type === 3) {   // the battery, filled to its level
+          g.strokeStyle = fg2; g.lineWidth = 1.5; g.strokeRect(cx - 11.25, cy - 5.25, 21, 10.5);
+          g.fillStyle = fg2; g.fillRect(cx + 10, cy - 3, 2, 6);
+          g.fillStyle = accent; g.fillRect(cx - 9.5, cy - 3.5, 17 * 0.82, 7);
+          return;
+        }
+        var colours = { 2: bw ? fg : (light ? '#0055aa' : '#55aaff'), 4: bw ? fg : '#ff0000',
+                        5: bw ? fg : '#ffaa00', 6: accent };
+        if (type === 1) return;
+        g.strokeStyle = colours[type] || accent; g.lineWidth = 2;
+        g.beginPath(); g.arc(cx, cy, 8, 0, Math.PI * 2); g.stroke();
+        if (type >= 7) { g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx, cy - 5); g.moveTo(cx, cy); g.lineTo(cx + 4, cy); g.stroke(); }
+      }
+      function tile(type, x0, x1, ry, rh) {
+        // Here, not beside the other helpers: the tile card is drawn before
+        // the rest of draw() has run, so a var further down is still unset.
+        var SAMPLE = { 1: null, 2: '18°', 3: '82%', 4: '72', 5: '17:02', 6: '07:00',
+                       7: '1:42', 8: '43%', 9: '13:00', 10: '7.4k', 11: '5°' };
+        var lg = num('LANGUAGE', 255);
+        if (!(lg >= 0 && lg < 5)) lg = 1;
+        var value = SAMPLE[type] || (type === 1 ? DAYS[lg][now.getDay()] + ' ' + now.getDate() : '-');
+        var label = tileLabel(type);
+        var tw = x1 - x0;
+        g.textAlign = 'center'; g.textBaseline = 'middle';
+        if (rh >= 70) {
+          var mid2 = ry + rh / 2, size = 26;
+          for (; size > 15; size -= 4) { g.font = '700 ' + size + 'px sans-serif-condensed, sans-serif'; if (g.measureText(value).width <= tw - 2) break; }
+          if (mid2 - 24 - 10 >= ry) tileIcon(type, (x0 + x1) / 2, mid2 - 24);
+          g.fillStyle = fg; g.fillText(value, (x0 + x1) / 2, mid2 + 1, tw - 2);
+          g.fillStyle = fg2; g.font = '700 12px sans-serif';
+          g.fillText(label, (x0 + x1) / 2, ry + rh - 13, tw - 4);
+        } else {
+          g.font = '700 16px sans-serif-condensed, sans-serif';
+          g.fillStyle = fg2; g.fillText(value, (x0 + x1) / 2, ry + 15, tw - 2);
+          g.font = '700 11px sans-serif';
+          g.fillText(label, (x0 + x1) / 2, ry + rh - 10, tw - 4);
+        }
+      }
+      function tileRow(types, ry, rh) {
+        var on = types.filter(function (t) { return t; });
+        if (!on.length) return;
+        var x0r = 0, wr = W;
+        if (round) {
+          var dyr = Math.max(Math.abs(H / 2 - ry), Math.abs(H / 2 - (ry + rh)));
+          var half2 = Math.sqrt(Math.max(0, 130 * 130 - dyr * dyr)) - 6;
+          x0r = W / 2 - half2; wr = 2 * half2;
+        }
+        for (var i = 0; i < on.length; i++) {
+          var a = x0r + wr * i / on.length, b = x0r + wr * (i + 1) / on.length;
+          if (i > 0) { g.fillStyle = bw ? fg2 : track; g.fillRect(Math.round(a), ry + 6, 1, rh - 12); }
+          tile(on[i], a, b, ry, rh);
+        }
+      }
+
+      function tileCard() {
+        var STRIP = round ? 52 : 46, top = round ? 24 : 0;
+        var sy = top + STRIP / 2;
+        var half3 = round ? Math.sqrt(130 * 130 - (130 - sy) * (130 - sy)) - 6 : W / 2;
+        var bx0 = round ? Math.max(16, W / 2 - half3) : 0, bwid = round ? Math.min(W - 32, 2 * half3) : W;
+        var em3 = fitEm('00', Math.floor(STRIP * 0.8), bwid * 0.3, true);
+        digits(hours, bx0 + bwid * 0.3, sy, em3, hc, true);
+        digits(minutes, bx0 + bwid * 0.7, sy, em3, mc, false);
+        rrect(W / 2 - 3, top + 6, 6, STRIP - 12, 3, track);
+        var fh = (STRIP - 12) * 0.64;
+        rrect(W / 2 - 3, swap ? top + STRIP - 6 - fh : top + 6, 6, fh, 3, accent);
+
+        var cy0 = top + STRIP, bottom = H - (round ? 24 : 0);
+        g.fillStyle = accent; g.fillRect(0, cy0, W, 2);
+        var tiles = [1, 2, 3, 4, 5].map(function (n) { return num('CARD_TILE_' + n, [1, 2, 3, 4, 5][n - 1]); });
+        var rows = [];
+        if (val('CARD_MUSIC', true)) rows.push('song');
+        else if (tiles[3] || tiles[4]) rows.push([tiles[3], tiles[4]]);
+        var per = W < 180 ? 2 : 3;
+        for (var i = 0; i < 3; i += per) {
+          var part = tiles.slice(i, Math.min(3, i + per));
+          if (part.some(function (t) { return t; })) rows.push(part);
+        }
+        if (!rows.length) return;
+        var rh = (bottom - cy0 - 2) / rows.length;
+        rows.forEach(function (row, n) {
+          var ry = cy0 + 2 + n * rh;
+          if (n > 0) { g.fillStyle = bw ? fg2 : track; g.fillRect(6, Math.round(ry), W - 12, 1); }
+          if (row === 'song') song(0, ry, W, rh, 80);
+          else tileRow(row, ry, rh);
+        });
+      }
+    }
+
+    // A change to the card's settings shows the card; any other change, the face.
+    page.getAllItems().forEach(function (it) {
+      if (!it.messageKey) return;
+      it.on('change', function () {
+        showCard = it.messageKey === 'TAP_MODE' || it.messageKey === 'CARD_MUSIC' ||
+                   it.messageKey.indexOf('CARD_TILE_') === 0;
+        draw();
+      });
+    });
+    draw();
   });
 }
 

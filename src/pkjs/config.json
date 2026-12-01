@@ -60,8 +60,8 @@
       {
         "type": "select",
         "messageKey": "TAP_MODE",
-        "label": "Tik op het horloge toont",
-        "description": "Een tik op de pols vervangt de widgetrij vijf seconden lang.",
+        "label": "Schudden toont",
+        "description": "Een korte beweging van de pols (of een tik ertegen) vervangt de widgetrij vijf seconden lang, of toont een kaart.",
         "defaultValue": "0",
         "options": [
           { "label": "Niets", "value": "0" },
@@ -127,7 +127,7 @@
         ]
       },
       { "type": "toggle", "messageKey": "PROGRESS_SWAP", "label": "Icoon en waarde omwisselen", "defaultValue": false },
-      { "type": "toggle", "messageKey": "TAP_BARS", "label": "Toon icoon en waarde bij tik", "description": "Als je hierboven \"Niets\" of \"Alleen icoon\" koos, laat een tik op de pols de verborgen details vijf seconden zien.", "defaultValue": false },
+      { "type": "toggle", "messageKey": "TAP_BARS", "label": "Toon icoon en waarde bij schudden", "description": "Als je hierboven \"Niets\" of \"Alleen icoon\" koos, laat schudden de verborgen details vijf seconden zien.", "defaultValue": false },
       { "type": "toggle", "messageKey": "PACE_MARK", "label": "Toon mijn normale tempo", "description": "Zet een streepje op de bar waar je op dit tijdstip meestal staat. Alleen bij stappen, calorieën en afstand.", "defaultValue": false },
       { "type": "toggle", "messageKey": "ACCENT_2_ENABLE", "capabilities": ["COLOR"], "label": "Tweede bar eigen kleur", "defaultValue": false },
       {
@@ -258,7 +258,7 @@
     "type": "section",
     "items": [
       { "type": "heading", "defaultValue": "Kaart bij schudden" },
-      { "type": "text", "defaultValue": "Met \"Kaart met vakjes\" bij tikken toont een schudden een kaart onderaan. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5." },
+      { "type": "text", "defaultValue": "Kies \"Kaart met vakjes\" bij \"Schudden toont\": dan verschijnt bij schudden een kaart. Vakje 1 tot 3 vormen de onderste rij. Speelt er muziek, dan staat het nummer erboven; anders vakje 4 en 5." },
       { "type": "toggle", "messageKey": "CARD_MUSIC", "label": "Huidig nummer bovenaan (Android)", "defaultValue": true },
       {
         "type": "select",

@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.12.0
+
+- **Live preview in the settings.** The top of the settings page shows the face as your choices
+  make it — theme, accent, contrast, layout, bars and the widget row — redrawn on every change,
+  before you save. It stays in view while you scroll; tap it to enlarge it. It follows your
+  watch's shape (round on the Round 2, black and white on the 2 Duo); the readings in it are
+  examples.
+- **The card in the preview.** With a card chosen for a shake, a button beside the preview
+  switches it to the card: the song card under the shrunken face, or the strip and the tile
+  card with your tiles, each under its own name (a complication's too). Changing a card setting
+  shows the card by itself.
+- **"Shaking shows".** The settings said "tap", which now reads as touching the screen; the
+  setting is a flick of the wrist (the watch's accelerometer tap), so it is called "Shaking
+  shows" and "Show icon and value on a shake" in all five languages. The latter is hidden with
+  the tile card, where the face is a single strip with no room for either. A watchface can't
+  receive touches on the screen (only watchapps can).
+
 ## 1.11.0
 
 - **Complications by name.** The settings page shows what each complication is in the Pebble
