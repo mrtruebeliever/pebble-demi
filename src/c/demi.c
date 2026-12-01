@@ -12,6 +12,14 @@ static Layer  *s_status_layer;
 static FFont  *s_ffont_bold;   // big hours
 static FFont  *s_ffont_light;  // big minutes
 static GFont   s_font20;       // small labels / values
+static GFont   s_font_music;   // now-playing title: a system font, which has
+                               // the accents and symbols song titles carry
+static GFont   s_font_artist;  // now-playing artist, a size down
+static Layer  *s_music_layer;  // the now-playing card, shown on a shake
+static int32_t    s_card_pos = 0;      // card height, 0 .. ANIMATION_NORMALIZED_MAX
+static int32_t    s_card_from = 0;
+static bool       s_card_up = false;   // where the running animation is headed
+static Animation *s_card_anim = NULL;
 
 // Cached PDC icons (recolored at draw time).
 static GDrawCommandImage *s_img_shoe, *s_img_battery, *s_img_flame, *s_img_runner, *s_img_heart;
@@ -1061,6 +1069,16 @@ static int widget_width(int type) {
                                                        GTextOverflowModeFill, GTextAlignmentLeft);
       return sz.w + 1 + vw.w;
     }
+    case WIDGET_COMPL_1:
+    case WIDGET_COMPL_2:
+    case WIDGET_COMPL_3: {
+      // Nothing from the phone (yet) claims no space, like weather and sun.
+      const char *text = cfg->compl_text[type - WIDGET_COMPL_1];
+      if (!text[0]) return 0;
+      GSize vw = graphics_text_layout_get_content_size(text, s_font20, GRect(0, 0, 90, 22),
+                                                       GTextOverflowModeFill, GTextAlignmentLeft);
+      return vw.w;
+    }
     case WIDGET_BATTERY: {
       int w = BATT_BODY_W + BATT_NUB_W;
       if (cfg->battery_pct) {
@@ -1165,6 +1183,21 @@ static void draw_widget_at(GContext *ctx, int type, int x, int cy, int ty) {
                          GTextOverflowModeFill, GTextAlignmentLeft, NULL);
       break;
     }
+    case WIDGET_COMPL_1:
+    case WIDGET_COMPL_2:
+    case WIDGET_COMPL_3: {
+      // Just the text: a reading can be anything (an event, a price, the
+      // phone's battery), so there is no icon Demi could honestly put beside it.
+      // The phone sends what the plugin wrote, with its unit ("72%", "14:30").
+      const char *text = cfg->compl_text[type - WIDGET_COMPL_1];
+      if (!text[0]) break;
+      GSize vw = graphics_text_layout_get_content_size(text, s_font20, GRect(0, 0, 90, 22),
+                                                       GTextOverflowModeFill, GTextAlignmentLeft);
+      graphics_context_set_text_color(ctx, col_fg2());
+      graphics_draw_text(ctx, text, s_font20, GRect(x, ty, vw.w, 22),
+                         GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+      break;
+    }
     case WIDGET_BATTERY: {
       // Battery body outline + nub, filled proportionally to the charge level.
       int top = cy - BATT_H / 2;
@@ -1210,9 +1243,99 @@ static void draw_widget_at(GContext *ctx, int type, int x, int cy, int ty) {
   }
 }
 
+// Shown when a shake asks for the song but there is none: nothing playing, no
+// phone, or a phone that cannot tell (music/track is Android only).
+static const char *const NO_MUSIC[LANG_COUNT] = {
+  "Nothing playing",   // EN
+  "Er speelt niets",   // NL
+  "Aucune musique",    // FR
+  "Keine Musik",       // DE
+  "Sin música",        // ES
+};
+
+// The now-playing card, raised over the bottom of the face by a shake, like a
+// timeline peek: album art on the left when the phone sent one, the title on up
+// to two lines, and the artist in the accent colour beneath it.
+#define CARD_PAD  8
+
+static void music_update_proc(Layer *layer, GContext *ctx) {
+  DemiConfig *cfg = config_get();
+  GRect b = layer_get_bounds(layer);
+  int W = b.size.w, H = b.size.h;
+
+  graphics_context_set_fill_color(ctx, col_bg());
+  graphics_fill_rect(ctx, b, 0, GCornerNone);
+  graphics_context_set_fill_color(ctx, themed_accent(cfg->accent_color));
+  graphics_fill_rect(ctx, GRect(0, 0, W, 2), 0, GCornerNone);
+
+  int mid = 2 + (H - 2) / 2;
+#if defined(PBL_ROUND)
+  // Measured at the card's middle; each line is fitted on its own below.
+  GRect inner = fit_band(layer, GRect(0, mid - 10, W, 20));
+#else
+  GRect inner = GRect(0, 2, W, H - 2);
+#endif
+  int x = inner.origin.x + CARD_PAD;
+  int right = inner.origin.x + inner.size.w - CARD_PAD;
+
+  bool playing = connection_service_peek_pebble_app_connection() && cfg->music_title[0];
+  if (!playing) {
+    int lang = (cfg->language >= 0 && cfg->language < LANG_COUNT) ? cfg->language : LANG_EN;
+    graphics_context_set_text_color(ctx, col_fg2());
+    graphics_draw_text(ctx, NO_MUSIC[lang], s_font_music, GRect(x, mid - 13, right - x, 24),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    return;
+  }
+
+#if defined(PBL_ROUND)
+  // The circle leaves no room beside a picture this low on the screen, so the
+  // round card is text only, centred, and each line is narrowed to the chord
+  // at its own height rather than the card's narrowest edge.
+  GTextAlignment align = GTextAlignmentCenter;
+  GBitmap *art = NULL;
+#else
+  GTextAlignment align = GTextAlignmentLeft;
+  GBitmap *art = config_music_art();
+#endif
+  if (art) {
+    GSize as = gbitmap_get_bounds(art).size;
+    graphics_context_set_compositing_mode(ctx, GCompOpSet);
+    graphics_draw_bitmap_in_rect(ctx, art, GRect(x, mid - as.h / 2, as.w, as.h));
+    x += as.w + CARD_PAD;
+  }
+  int tw = right - x;
+  if (tw < 20) return;
+
+  // Measure first, so the title and artist sit as one block in the middle.
+  GSize ts = graphics_text_layout_get_content_size(cfg->music_title, s_font_music,
+                                                   GRect(0, 0, tw, 44),
+                                                   GTextOverflowModeTrailingEllipsis, align);
+  int th = ts.h > 44 ? 44 : ts.h;
+  int ah = cfg->music_artist[0] ? 18 : 0;
+  int top = mid - (th + ah) / 2 - 3;   // fonts carry space above the caps
+
+  GRect title_r = GRect(x, top, tw, 44);
+  GRect artist_r = GRect(x, top + th, tw, 20);
+#if defined(PBL_ROUND)
+  title_r = fit_band(layer, GRect(0, top + 3, W, th));
+  title_r = GRect(title_r.origin.x + CARD_PAD, top, title_r.size.w - 2 * CARD_PAD, 44);
+  artist_r = fit_band(layer, GRect(0, top + th + 3, W, 16));
+  artist_r = GRect(artist_r.origin.x + CARD_PAD, top + th, artist_r.size.w - 2 * CARD_PAD, 20);
+#endif
+
+  graphics_context_set_text_color(ctx, col_fg());
+  graphics_draw_text(ctx, cfg->music_title, s_font_music, title_r,
+                     GTextOverflowModeTrailingEllipsis, align, NULL);
+  if (ah) {
+    graphics_context_set_text_color(ctx, themed_accent(cfg->accent_color));
+    graphics_draw_text(ctx, cfg->music_artist, s_font_artist, artist_r,
+                       GTextOverflowModeTrailingEllipsis, align, NULL);
+  }
+}
+
 // Draws the bottom widget row: three configurable slots (left / middle / right).
-// Left is left-aligned, right is right-aligned, middle is centered and skipped
-// if it would overlap either neighbour.
+// Left is left-aligned, right is right-aligned (skipped if it would overlap the
+// left), middle is centered and skipped if it would overlap either neighbour.
 static void bottom_update_proc(Layer *layer, GContext *ctx) {
   DemiConfig *cfg = config_get();
   GRect b = layer_get_bounds(layer);
@@ -1227,7 +1350,8 @@ static void bottom_update_proc(Layer *layer, GContext *ctx) {
 
   // A tap reveal takes the whole row for its few seconds rather than squeezing
   // in beside the widgets, which have no room to spare.
-  if (s_revealing && cfg->tap_mode != TAP_OFF) {
+  // The song has a card of its own (music_update_proc); the row stays as it is.
+  if (s_revealing && cfg->tap_mode != TAP_OFF && cfg->tap_mode != TAP_MUSIC) {
     const char *text = (cfg->tap_mode == TAP_DATE) ? s_full_date : s_seconds;
     graphics_context_set_text_color(ctx, themed_accent(cfg->accent_color));
     graphics_draw_text(ctx, text, s_font20, GRect(0, ty, W, 22),
@@ -1240,10 +1364,11 @@ static void bottom_update_proc(Layer *layer, GContext *ctx) {
   if (lw > 0) draw_widget_at(ctx, cfg->widget_left, 4, cy, ty);
   int left_end = (lw > 0) ? 4 + lw : 4;
 
-  // Right slot.
+  // Right slot, left out when it would run into the left one (two long
+  // complication texts on the narrow bottom of a round screen).
   int rw = widget_width(cfg->widget_right);
   int right_start = W - 4;
-  if (rw > 0) {
+  if (rw > 0 && W - 4 - rw >= left_end + gap) {
     right_start = W - 4 - rw;
     draw_widget_at(ctx, cfg->widget_right, right_start, cy, ty);
   }
@@ -1278,6 +1403,8 @@ static void status_update_proc(Layer *layer, GContext *ctx) {
 
 static void update_time(struct tm *tm);
 static void apply_layout(GRect ub);
+static void relayout(void);
+static void card_animate(bool up);
 static void apply_tap_subscription(void);
 
 // Config-change callback: refresh date strings (language may have changed) and redraw.
@@ -1288,7 +1415,7 @@ static void redraw_all(void) {
   // layout has to be recomputed — marking dirty alone would redraw stale frames.
   // Guard: this callback is registered before the window pushes its layers.
   if (s_window) {
-    apply_layout(layer_get_unobstructed_bounds(window_get_root_layer(s_window)));
+    relayout();
     // Turning taps on or off in settings takes effect straight away, rather
     // than at the next launch.
     apply_tap_subscription();
@@ -1299,6 +1426,7 @@ static void redraw_all(void) {
   if (s_progress_layer) layer_mark_dirty(s_progress_layer);
   if (s_bottom_layer)   layer_mark_dirty(s_bottom_layer);
   if (s_status_layer)   layer_mark_dirty(s_status_layer);
+  if (s_music_layer)    layer_mark_dirty(s_music_layer);
 }
 
 // Refreshes the cached time/date strings from the current local time.
@@ -1373,6 +1501,7 @@ static bool tap_reveals_anything(void) {
 static void reveal_end(void *context) {
   s_reveal_timer = NULL;
   s_revealing = false;
+  if (s_card_up || s_card_pos > 0) card_animate(false);
   tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
   if (s_bottom_layer)   layer_mark_dirty(s_bottom_layer);
   if (s_progress_layer) layer_mark_dirty(s_progress_layer);
@@ -1391,6 +1520,7 @@ static void tap_handler(AccelAxisType axis, int32_t direction) {
   }
 
   s_revealing = true;
+  if (config_get()->tap_mode == TAP_MUSIC && !s_card_up) card_animate(true);
   // Seconds have to advance while they are on screen; the date does not, so it
   // leaves the tick alone and costs nothing extra.
   if (config_get()->tap_mode == TAP_SECONDS) {
@@ -1474,6 +1604,71 @@ static void apply_layout(GRect ub) {
   if (s_status_layer) layer_set_frame(s_status_layer, status);
 }
 
+// ---- the now-playing card -------------------------------------------------
+//
+// The card takes its room the way a timeline peek does: the face is laid out in
+// what is left above it, so the clock, bars and widget row shrink along rather
+// than being covered. It slides in and out over CARD_ANIM_MS.
+#define CARD_H        76
+#define CARD_ANIM_MS  250
+
+
+// Lays the face out in the unobstructed area minus the card's current height,
+// and puts the card in the room it leaves.
+static void relayout(void) {
+  if (!s_window) return;
+  Layer *root = window_get_root_layer(s_window);
+  GRect ub = layer_get_unobstructed_bounds(root);
+  int ch = (int)((int64_t)CARD_H * s_card_pos / ANIMATION_NORMALIZED_MAX);
+  GRect face = ub;
+  face.size.h -= ch;
+  apply_layout(face);
+  if (s_music_layer) {
+    int bottom = ub.origin.y + ub.size.h;
+#if defined(PBL_ROUND)
+    bottom -= ROUND_INSET_V;   // where the face's own bottom edge is on round
+#endif
+    layer_set_frame(s_music_layer, GRect(0, bottom - ch, layer_get_bounds(root).size.w, CARD_H));
+  }
+}
+
+static void card_anim_update(Animation *anim, const AnimationProgress progress) {
+  int32_t to = s_card_up ? ANIMATION_NORMALIZED_MAX : 0;
+  s_card_pos = s_card_from + (int32_t)((int64_t)(to - s_card_from) * progress
+                                       / ANIMATION_NORMALIZED_MAX);
+  relayout();
+}
+
+static void card_anim_stopped(Animation *anim, bool finished, void *context) {
+  s_card_anim = NULL;
+  if (!s_card_up && s_music_layer) layer_set_hidden(s_music_layer, true);
+}
+
+static const AnimationImplementation CARD_ANIM_IMPL = { .update = card_anim_update };
+
+// Slides the card up (shown) or down (gone), from wherever it is now.
+static void card_animate(bool up) {
+  if (s_card_anim) animation_unschedule(s_card_anim);   // runs card_anim_stopped
+  s_card_up = up;
+  s_card_from = s_card_pos;
+  if (up && s_music_layer) {
+    layer_set_hidden(s_music_layer, false);
+    layer_mark_dirty(s_music_layer);
+  }
+  s_card_anim = animation_create();
+  if (!s_card_anim) {
+    s_card_pos = up ? ANIMATION_NORMALIZED_MAX : 0;
+    relayout();
+    card_anim_stopped(NULL, true, NULL);
+    return;
+  }
+  animation_set_duration(s_card_anim, CARD_ANIM_MS);
+  animation_set_curve(s_card_anim, AnimationCurveEaseInOut);
+  animation_set_implementation(s_card_anim, &CARD_ANIM_IMPL);
+  animation_set_handlers(s_card_anim, (AnimationHandlers){ .stopped = card_anim_stopped }, NULL);
+  animation_schedule(s_card_anim);
+}
+
 // Timeline Quick View: hide the status icons during the slide to reduce clutter.
 static void unobstructed_will_change(GRect final_unobstructed, void *context) {
   s_peek_animating = true;
@@ -1482,13 +1677,13 @@ static void unobstructed_will_change(GRect final_unobstructed, void *context) {
 
 // Reposition every frame so the face slides smoothly with the peek.
 static void unobstructed_change(AnimationProgress progress, void *context) {
-  apply_layout(layer_get_unobstructed_bounds(window_get_root_layer(s_window)));
+  relayout();
 }
 
 // Settle into the final layout and restore the status icons.
 static void unobstructed_did_change(void *context) {
   s_peek_animating = false;
-  apply_layout(layer_get_unobstructed_bounds(window_get_root_layer(s_window)));
+  relayout();
   if (s_status_layer) layer_mark_dirty(s_status_layer);
 }
 
@@ -1500,6 +1695,8 @@ static void window_load(Window *window) {
   s_ffont_bold  = ffont_create_from_resource(RESOURCE_ID_RAJDHANI_BOLD_FFONT);
   s_ffont_light = ffont_create_from_resource(RESOURCE_ID_RAJDHANI_LIGHT_FFONT);
   s_font20      = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_RAJDHANI_BOLD_20));
+  s_font_music  = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  s_font_artist = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   APP_LOG(APP_LOG_LEVEL_DEBUG, "fonts loaded: bold=%p light=%p f20=%p",
           s_ffont_bold, s_ffont_light, s_font20);
 
@@ -1544,7 +1741,12 @@ static void window_load(Window *window) {
   layer_set_update_proc(s_status_layer, status_update_proc);
   layer_add_child(root, s_status_layer);
 
-  apply_layout(layer_get_unobstructed_bounds(root));
+  s_music_layer = layer_create(GRectZero);
+  layer_set_update_proc(s_music_layer, music_update_proc);
+  layer_set_hidden(s_music_layer, true);
+  layer_add_child(root, s_music_layer);
+
+  relayout();
 
   // Initial data.
   time_t now = time(NULL);
@@ -1569,6 +1771,12 @@ static void window_load(Window *window) {
 
 // Tears down everything created in window_load.
 static void window_unload(Window *window) {
+  if (s_card_anim) {
+    animation_unschedule(s_card_anim);
+    s_card_anim = NULL;
+  }
+  s_card_up = false;
+  s_card_pos = 0;
   if (s_reveal_timer) {
     app_timer_cancel(s_reveal_timer);
     s_reveal_timer = NULL;
@@ -1584,6 +1792,8 @@ static void window_unload(Window *window) {
   layer_destroy(s_progress_layer);
   layer_destroy(s_bottom_layer);
   layer_destroy(s_status_layer);
+  layer_destroy(s_music_layer);
+  s_music_layer = NULL;
 
   ffont_destroy(s_ffont_bold);
   ffont_destroy(s_ffont_light);
@@ -1638,7 +1848,9 @@ static void init(void) {
   // 256 was already close to the limit for the settings dict Clay sends; the
   // goals, units and tap mode added here would push a full save past it, and
   // an over-large dict is dropped silently apart from inbox_dropped's log.
-  app_message_open(512, 64);
+  // The now-playing album art (56 x 56 at 4 bits, ~1.6 KB) arrives in one
+  // message of its own, so the inbox has room for that too.
+  app_message_open(2048, 64);
 }
 
 // Destroys the window.

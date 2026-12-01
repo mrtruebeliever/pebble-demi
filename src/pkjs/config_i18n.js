@@ -16,6 +16,9 @@
 // degrades rather than breaks.
 
 var EN = {
+  'Huidig nummer (Android)': 'Current song (Android)',
+  'Complications zijn de waarden die je in de Pebble-app kiest onder Instellingen → Plugins → Complications, in die volgorde.':
+    'Complications are the readings you pick in the Pebble app under Settings → Plugins → Complications, in that order.',
   'Contrast uren/minuten':
     'Hour / minute contrast',
   'Hoe sterk de uren en de minuten afsteken tegen de achtergrond.':
@@ -121,6 +124,9 @@ var EN = {
 };
 
 var FR = {
+  'Huidig nummer (Android)': 'Morceau en cours (Android)',
+  'Complications zijn de waarden die je in de Pebble-app kiest onder Instellingen → Plugins → Complications, in die volgorde.':
+    "Les complications sont les valeurs choisies dans l'app Pebble sous Réglages → Plugins → Complications, dans cet ordre.",
   'Contrast uren/minuten':
     'Contraste heures / minutes',
   'Hoe sterk de uren en de minuten afsteken tegen de achtergrond.':
@@ -224,6 +230,9 @@ var FR = {
 };
 
 var DE = {
+  'Huidig nummer (Android)': 'Aktueller Titel (Android)',
+  'Complications zijn de waarden die je in de Pebble-app kiest onder Instellingen → Plugins → Complications, in die volgorde.':
+    'Complications sind die Werte, die du in der Pebble-App unter Einstellungen → Plugins → Complications wählst, in dieser Reihenfolge.',
   'Contrast uren/minuten':
     'Kontrast Stunden / Minuten',
   'Hoe sterk de uren en de minuten afsteken tegen de achtergrond.':
@@ -327,6 +336,9 @@ var DE = {
 };
 
 var ES = {
+  'Huidig nummer (Android)': 'Canción actual (Android)',
+  'Complications zijn de waarden die je in de Pebble-app kiest onder Instellingen → Plugins → Complications, in die volgorde.':
+    'Las complications son los valores que eliges en la app Pebble en Ajustes → Plugins → Complications, en ese orden.',
   'Contrast uren/minuten':
     'Contraste horas / minutos',
   'Hoe sterk de uren en de minuten afsteken tegen de achtergrond.':

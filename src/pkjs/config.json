@@ -66,7 +66,8 @@
         "options": [
           { "label": "Niets", "value": "0" },
           { "label": "Seconden", "value": "1" },
-          { "label": "Volledige datum", "value": "2" }
+          { "label": "Volledige datum", "value": "2" },
+          { "label": "Huidig nummer (Android)", "value": "3" }
         ]
       }
     ]
@@ -194,6 +195,7 @@
     "items": [
       { "type": "heading", "defaultValue": "Widgets onderaan" },
       { "type": "text", "defaultValue": "Kies per positie welke widget verschijnt (max. 3)." },
+      { "type": "text", "defaultValue": "Complications zijn de waarden die je in de Pebble-app kiest onder Instellingen → Plugins → Complications, in die volgorde." },
       {
         "type": "select",
         "messageKey": "WIDGET_LEFT",
@@ -206,7 +208,10 @@
           { "label": "Batterij", "value": "3" },
           { "label": "Hartslag", "value": "4" },
           { "label": "Zon op/onder", "value": "5" },
-          { "label": "Volgende wekker", "value": "6" }
+          { "label": "Volgende wekker", "value": "6" },
+          { "label": "Complication 1", "value": "7" },
+          { "label": "Complication 2", "value": "8" },
+          { "label": "Complication 3", "value": "9" }
         ]
       },
       {
@@ -221,7 +226,10 @@
           { "label": "Batterij", "value": "3" },
           { "label": "Hartslag", "value": "4" },
           { "label": "Zon op/onder", "value": "5" },
-          { "label": "Volgende wekker", "value": "6" }
+          { "label": "Volgende wekker", "value": "6" },
+          { "label": "Complication 1", "value": "7" },
+          { "label": "Complication 2", "value": "8" },
+          { "label": "Complication 3", "value": "9" }
         ]
       },
       {
@@ -236,7 +244,10 @@
           { "label": "Batterij", "value": "3" },
           { "label": "Hartslag", "value": "4" },
           { "label": "Zon op/onder", "value": "5" },
-          { "label": "Volgende wekker", "value": "6" }
+          { "label": "Volgende wekker", "value": "6" },
+          { "label": "Complication 1", "value": "7" },
+          { "label": "Complication 2", "value": "8" },
+          { "label": "Complication 3", "value": "9" }
         ]
       },
       { "type": "toggle", "messageKey": "BATTERY_PCT", "label": "Toon batterijpercentage", "defaultValue": true }

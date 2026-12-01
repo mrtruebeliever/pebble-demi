@@ -1,7 +1,7 @@
 {
   "name": "demi",
   "author": "mrtruebeliever",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "license": "MIT",
   "keywords": [
     "pebble-app"
@@ -20,6 +20,13 @@
       "health",
       "location",
       "configurable"
+    ],
+    "manifestVersion": 2,
+    "usesPermissions": [
+      { "name": "Location", "reason": "To show the weather and sunrise where you are", "required": true },
+      { "name": "Internet", "parameters": { "domains": ["api.open-meteo.com"] }, "reason": "To get the weather forecast", "required": true },
+      { "name": "Health", "reason": "To show your steps, calories, distance and heart rate", "required": true },
+      { "name": "ReadMusic", "reason": "To show the song that is playing when you shake the watch", "required": false }
     ],
     "targetPlatforms": [
       "emery",
@@ -65,7 +72,16 @@
       "PACE_MARK",
       "TAP_MODE",
       "TAP_BARS",
-      "THEME"
+      "THEME",
+      "COMPL_1",
+      "COMPL_2",
+      "COMPL_3",
+      "MUSIC_TITLE",
+      "MUSIC_ARTIST",
+      "MUSIC_ART_W",
+      "MUSIC_ART_H",
+      "MUSIC_ART_PALETTE",
+      "MUSIC_ART_PIXELS"
     ],
     "resources": {
       "media": [
@@ -89,7 +105,7 @@
           "type": "font",
           "name": "RAJDHANI_BOLD_20",
           "file": "fonts/Rajdhani-Bold.ttf",
-          "characterRegex": "[-0-9A-Za-z °%.k]",
+          "characterRegex": "[ -~°]",
           "compatibility": "2.7"
         },
         {

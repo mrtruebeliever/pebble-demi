@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.9.0
+
+- **Complications.** Three new choices for the bottom slots, *Complication 1–3*, show the first
+  three readings picked in the Pebble app under Settings → Plugins → Complications (next event,
+  phone battery, anything a plugin offers), read through the plugin API
+  (`preferences/complications`). They are kept on the watch for an hour, so a relaunched face
+  shows them at once.
+- **Now-playing card.** *Tap on the watch* has a fourth choice, *Current song (Android)*: a shake
+  raises a card with the album art, the title on two lines and the artist, from the Pebble app's
+  `music/track` source. The face shrinks into the room above the card, as it does for a Timeline
+  Quick View, and slides back after five seconds. Text only on the Round 2, no art on the 2 Duo.
+- **Weather from the Pebble app.** The weather slot now reads the app's own weather
+  (`weather/location`, first location, the provider picked in the app), so Demi matches the
+  watch's weather app. When the provider leaves out `condition_code`, the condition is read from
+  its text. Open-Meteo stays as the fallback for older Pebble apps or a silent plugin.
+- **Permissions.** Demi moved to `manifestVersion` 2 and declares Location, Internet
+  (`api.open-meteo.com`), Health and, optionally, ReadMusic. Updating asks for them once.
+- **Settings sent once.** Clay sent the settings on its own as well as Demi's handler, at the same
+  moment; the watch took one and dropped the other as busy, so a save sometimes failed. Clay's own
+  handling is off now (`autoHandleEvents: false`).
+- The widget font now has every printable ASCII character, so a complication such as `14:30`
+  keeps its colon. Plugin messages go out one at a time from a queue.
+- On the Round 2 the right widget is left out when it would run into the left one, instead of
+  the two texts touching.
+
 ## 1.8.0
 
 - **Next-alarm widget.** A new choice for the bottom slots shows the official

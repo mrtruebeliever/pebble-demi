@@ -38,6 +38,10 @@
 #define PERSIST_TAP_MODE        38
 #define PERSIST_TAP_BARS        39
 #define PERSIST_THEME           40
+#define PERSIST_COMPL_1         41  // complication texts, one key per slot
+#define PERSIST_COMPL_2         42
+#define PERSIST_COMPL_3         43
+#define PERSIST_COMPL_TIME      44  // shared staleness timestamp for the three
 
 // Layout modes: hours above minutes with a horizontal bar between them, hours
 // beside minutes split by a vertical bar, or hours beside minutes framed by two
@@ -55,7 +59,30 @@
 #define WIDGET_HEART    4
 #define WIDGET_SUN      5  // next sunrise or sunset, whichever comes first
 #define WIDGET_ALARM    6  // the next alarm, when it rings within a day
-#define WIDGET_COUNT    7
+// The user's preferred readings from the Pebble app (Settings -> Plugins ->
+// Complications), in their order. The phone reads them through the plugin API
+// and sends each as short text; the watch never knows what a reading is.
+#define WIDGET_COMPL_1  7
+#define WIDGET_COMPL_2  8
+#define WIDGET_COMPL_3  9
+#define WIDGET_COUNT    10
+
+// How many complication slots Demi shows, and the room for each one's text.
+// Plugins promise about 7 characters for a shortText; the rest is headroom.
+#define COMPL_COUNT     3
+#define COMPL_TEXT_LEN  16
+
+// A stored complication is only shown this long after it arrived: past that,
+// the phone has been gone too long for "next event" or "phone battery" to
+// still be true.
+#define COMPL_MAX_AGE_S  (60 * 60)
+
+// Room for the now-playing title and artist (the phone clips them to fit).
+#define MUSIC_TEXT_LEN  64
+
+// Album art in the now-playing card: the phone asks the plugin for a bitmap of
+// this size (4-bit palette), and the watch refuses anything larger.
+#define MUSIC_ART_SIZE  56
 
 // How much detail sits beside the progressbar.
 #define PROGRESS_INFO_NONE  0
@@ -126,7 +153,8 @@
 #define TAP_OFF      0
 #define TAP_SECONDS  1
 #define TAP_DATE     2
-#define TAP_COUNT    3
+#define TAP_MUSIC    3  // the song playing on the phone (music/track, Android)
+#define TAP_COUNT    4
 
 // Whether a tap also expands the progressbars to icon + value, for wearers who
 // keep the bars bare but still want the numbers on demand.
@@ -255,7 +283,7 @@ typedef struct {
   int    goal_kcal;
   int    goal_dist_m;    // meters, whichever unit the user typed it in
   bool   pace_mark;      // draw "where you normally are by now" on the track
-  int    tap_mode;       // TAP_OFF / TAP_SECONDS / TAP_DATE
+  int    tap_mode;       // TAP_OFF / TAP_SECONDS / TAP_DATE / TAP_MUSIC
   bool   tap_bars;       // a tap also reveals the bars' icon + value
   int    theme;          // THEME_DARK / THEME_LIGHT
   int    weather_temp;       // WEATHER_TEMP_NONE until first fetch
@@ -266,6 +294,9 @@ typedef struct {
   int    custom1_icon;       // CUSTOM_ICON_*
   int    custom2_value;      // CUSTOM_VALUE_NONE until first fetch, else 0-100
   int    custom2_icon;       // CUSTOM_ICON_*
+  char   compl_text[COMPL_COUNT][COMPL_TEXT_LEN];  // "" = nothing to show
+  char   music_title[MUSIC_TEXT_LEN];   // "" = nothing playing
+  char   music_artist[MUSIC_TEXT_LEN];
 } DemiConfig;
 
 // Returns a pointer to the singleton config (valid after config_load).
@@ -279,6 +310,10 @@ void config_load(void);
 
 // Writes the current user settings (not weather) to persist storage.
 void config_save(void);
+
+// The current song's album art, or NULL when there is none (or on a watch
+// without colour). Owned by config.c; valid until the next inbox message.
+GBitmap *config_music_art(void);
 
 // AppMessage inbox handler: applies incoming settings + weather, then redraws.
 void config_inbox_received(DictionaryIterator *iter, void *context);

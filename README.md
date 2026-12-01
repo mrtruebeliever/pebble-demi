@@ -3,8 +3,9 @@
 A configurable watchface for the **Pebble Time 2** (platform `emery`), also built for the
 **Pebble Round 2** (`gabbro`) and **Pebble 2 Duo** (`flint`). Demi shows large
 anti-aliased vector digits, a configurable progress bar in one of three layouts, and three
-configurable widget slots (date / weather / battery / heart rate / sunrise–sunset / next alarm) along the
-bottom.
+configurable widget slots (date / weather / battery / heart rate / sunrise–sunset / next alarm /
+complications) along the bottom. A shake can raise a now-playing card with the song and its album
+art.
 
 ![Demi — green, steps, 24h](demi.png)
 
@@ -68,12 +69,12 @@ Open the watchface settings in the Pebble app to configure:
 | **Beside the bar** | Nothing / Icon only / Icon and value — showing less lengthens the track — default icon and value |
 | **Second bar color** | on / off, plus a 12-swatch picker — gives the two-bar layout's lower bar its own color. Off (default) means it follows the main accent, so changing that doesn't strand it |
 | **Swap icon and value** | on / off — trades their places and reverses the bar's fill direction with them (vertical: value left, icon right, fills right-to-left; horizontal: value above, icon below, fills bottom-up) — default off |
-| **Bottom widgets** | Three slots (left / middle / right), each: None / Date / Weather / Battery / Heart rate / Sunrise–sunset / Next alarm (within 24 h) — default date / — / weather |
+| **Bottom widgets** | Three slots (left / middle / right), each: None / Date / Weather / Battery / Heart rate / Sunrise–sunset / Next alarm (within 24 h) / Complication 1–3 — default date / — / weather |
 | **Battery percentage** | on / off — show the % beside the battery glyph, or glyph only — default on |
 | **Goals** | Step, calorie and distance targets — where each bar reaches 100%. `0` means "use my own daily average" |
 | **Usual pace** | on / off — a mark on the bar showing where you normally stand at this time of day — default off |
 | **Distance unit** | Automatic (the watch's own setting) / Kilometres / Miles — default automatic |
-| **Tap on the watch** | Nothing / Seconds / Full date — default nothing |
+| **Tap on the watch** | Nothing / Seconds / Full date / Current song (Android) — default nothing |
 | **Show icon and value on tap** | on / off — a tap also expands the bars to icon + value, for a face kept bare — default off |
 | **Language** (date + settings page) | Automatic (watch language) / English / Nederlands / Français / Deutsch / Español — default automatic |
 | **Temperature unit** | Celsius / Fahrenheit |
@@ -140,13 +141,20 @@ is available (e.g. in the emulator).
 
 ## Weather
 
-Weather is fetched from **[Open-Meteo](https://open-meteo.com/)** (no API key required) in
-`src/pkjs/index.js`. The last reading is stored on the watch and shown again immediately on
+Weather comes from the **Pebble app's own weather** (the `weather/location` plugin source, for
+your first weather location and from the provider you picked in the app), so Demi shows what the
+watch's weather app shows. The temperature is converted to Demi's own °C/°F setting. When the
+provider leaves `condition_code` out, the condition is read from its text ("Partly cloudy",
+"Bewolkt", …).
+
+**[Open-Meteo](https://open-meteo.com/)** (no API key required) is the fallback: on a Pebble app
+older than 2.0.0, or when the plugin has said nothing for 30 minutes, Demi fetches it as it always
+did. Both live in `src/pkjs/index.js`. The last reading is stored on the watch and shown again immediately on
 the next launch, so returning to the face no longer flashes a placeholder while the phone
 re-fetches. A stored reading older than **3 hours** is discarded; until real data arrives the
 weather slot simply stays empty rather than showing a guessed condition.
 
-WMO weather codes are mapped to 7 conditions by `condFromWMO`:
+Plugin condition codes and Open-Meteo's WMO codes (`condFromWMO`) map to the same 7 conditions:
 
 | # | Condition | Color |
 | --- | --- | --- |
@@ -215,13 +223,57 @@ the unit follows the watch's own setting, read with
 miles. The settings page shows the goal field in the matching unit, and the phone converts
 whatever you type to meters before sending.
 
+## Complications
+
+**Complication 1–3** in a widget slot shows the first three readings you picked in the Pebble app
+under **Settings → Plugins → Complications**, in that order: your next event, the phone's
+battery, a share price, or anything another plugin offers. Demi reads them through the plugin
+API (`preferences/complications`) and shows each as short text in the face's own font, with
+whatever unit the plugin gives (`72%`, `14:30`). A reading has no icon: it could be anything.
+
+The texts are kept on the watch for an hour, so they are there at once when you come back from
+an app; past that they are dropped rather than shown stale. Demi only subscribes when a slot
+uses a complication. Needs Pebble app 2.0.0 or later. When two long readings would touch on the
+narrow bottom of the Round 2, the right slot is left out.
+
+![Date, phone battery and messages as complications](demi_complications.png)
+
+## Now playing
+
+With **Tap on the watch** set to **Current song**, a shake raises a card from the bottom of the
+face for five seconds: the album art on the left (56 × 56), the title on up to two lines, and the
+artist in the accent colour. Like a Timeline Quick View, the card takes its room rather than
+covering the face: the clock, bars and widget row shrink into what is left above it, and slide
+back when it goes. On the Round 2 the card is text only (the circle has no room for art that
+low), and the 2 Duo gets no art.
+
+The song comes from the `music/track` plugin source, which the Pebble app has on **Android
+only**. With nothing playing, or no phone, the card says so ("Er speelt niets"). Reading music
+needs the optional **ReadMusic** permission, asked for the first time it is used.
+
+![The now-playing card under a shrunken face](demi_now_playing.png)
+
+## Permissions
+
+Demi uses the Pebble app's permission system (`manifestVersion` 2), and declares:
+
+| Permission | Why | |
+| --- | --- | --- |
+| Location | The weather and sunrise where you are | required |
+| Internet `api.open-meteo.com` | The fallback weather forecast | required |
+| Health | Steps, calories, distance and heart rate | required |
+| ReadMusic | The song for the now-playing card | optional |
+
+A **custom metrics** url (below) is on a domain Demi can't know in advance, so the Pebble app
+asks about it the first time Demi fetches it.
+
 ## Tap to reveal
 
 Two independent settings decide what a tap does, and a tap is only listened for when at
 least one of them is on:
 
 - **Tap on the watch** (nothing / seconds / full date) replaces the bottom widget row for
-  five seconds.
+  five seconds; **current song** raises the now-playing card instead (see above).
 - **Show icon and value on tap** temporarily expands the progress bars to icon + value. It
   earns its place when "beside the bar" is set to nothing or icon-only: the face stays as
   bare as you wanted it, and still gives up the numbers when you ask. The track shortens to
@@ -230,7 +282,7 @@ least one of them is on:
 With **Tap on the watch** set to seconds or the full date, the seconds tick live (the watch
 drops to second-unit ticks only for those five seconds), the date does not. The date reads `TH 13 AUG 2026`,
 using three-letter ASCII month abbreviations in the configured language, since the small
-font's `characterRegex` excludes accented glyphs. Off by default: an unexpected reveal on
+font carries printable ASCII and `°` only, no accented glyphs. Off by default: an unexpected reveal on
 every knock is worse than a feature nobody asked for, and off means the accelerometer is
 never subscribed at all.
 
@@ -294,4 +346,5 @@ third-party assets keep their original licenses:
   (date widget and the week/month/year bars) is drawn in C rather than shipped as an asset.
 - **`tools/svg2pdc.py`** and **`tools/pebble_image_routines.py`** — © 2015 Pebble
   Technology, from the Pebble SDK examples (ported to Python 3).
-- **Weather** data from [Open-Meteo](https://open-meteo.com/) (no API key required).
+- **Weather** from the Pebble app's weather plugin, with [Open-Meteo](https://open-meteo.com/)
+  (no API key required) as the fallback.

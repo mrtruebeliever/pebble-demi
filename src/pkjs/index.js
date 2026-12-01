@@ -61,7 +61,15 @@ function customClay() {
   });
 }
 
-var clay = new Clay(configI18n.buildConfig(clayConfig, settingsLang()), customClay);
+// autoHandleEvents off: Clay would otherwise send the raw settings itself on
+// webviewclosed, at the same moment as the handler below. The watch can take
+// one message at a time, so one of the two was dropped as busy.
+var clay = new Clay(configI18n.buildConfig(clayConfig, settingsLang()), customClay,
+                    { autoHandleEvents: false });
+
+Pebble.addEventListener('showConfiguration', function() {
+  Pebble.openURL(clay.generateUrl());
+});
 
 var WEATHER_REFRESH_MS = 30 * 60 * 1000;  // 30 minutes
 var CUSTOM_REFRESH_MS = 3 * 60 * 1000;    // 3 minutes — below the gist CDN's own 5-min cache floor, so shorter gains little
@@ -155,7 +163,7 @@ function fetchWeather() {
             console.log('sun: rise ' + rise + ' set ' + set + ' (minutes)');
           }
 
-          Pebble.sendAppMessage(msg);
+          queueSend(msg);
           localStorage.setItem('lastWeather', String(Date.now()));
         } catch (err) {
           console.log('weather parse error: ' + err);
@@ -245,12 +253,426 @@ function maybeFetchCustom() {
   }
 }
 
+// ---- plugins: complications and now playing --------------------------------
+//
+// Both come from the Pebble app's plugin API (mobile app 2.0.0+, manifestVersion
+// 2). Demi only subscribes to what the settings use: a slot set to a
+// complication, or the shake set to show the current song. See
+// https://developer.repebble.com/guides/plugins/preview/
+
+var WIDGET_COMPL_1 = 7;     // WIDGET_COMPL_1..3 in config.h
+var COMPL_COUNT = 3;
+var TAP_MUSIC = 3;          // TAP_MUSIC in config.h
+var COMPL_TEXT_MAX = 12;    // the watch holds 15; a shortText is ~7 by contract
+var MUSIC_TEXT_MAX = 60;    // the watch holds 63 bytes per field
+
+var COMPL_KEYS = [keys.COMPL_1, keys.COMPL_2, keys.COMPL_3];
+
+// A setting as Clay last saved it (by message-key name), or undefined.
+function claySetting(name) {
+  try {
+    var all = JSON.parse(localStorage.getItem('clay-settings')) || {};
+    return all[name];
+  } catch (e) {
+    return undefined;
+  }
+}
+
+function hasPluginApi() {
+  return typeof Pebble.subscribeToSource === 'function';
+}
+
+// Which complication slots (0-2) any bottom widget shows.
+function usedComplSlots() {
+  var used = [];
+  ['WIDGET_LEFT', 'WIDGET_MID', 'WIDGET_RIGHT'].forEach(function(name) {
+    var slot = parseInt(claySetting(name), 10) - WIDGET_COMPL_1;
+    if (slot >= 0 && slot < COMPL_COUNT && used.indexOf(slot) === -1) used.push(slot);
+  });
+  return used;
+}
+
+// One message at a time: a second sendAppMessage while one is in flight is
+// refused by some phones, and plugin updates can arrive in bursts.
+var sendQueue = [];
+var sending = false;
+function queueSend(msg) {
+  sendQueue.push(msg);
+  pumpSend();
+}
+function pumpSend() {
+  if (sending || sendQueue.length === 0) return;
+  sending = true;
+  var msg = sendQueue.shift();
+  Pebble.sendAppMessage(msg, function() {
+    sending = false;
+    pumpSend();
+  }, function() {
+    console.log('plugin message failed: ' + JSON.stringify(msg));
+    sending = false;
+    pumpSend();
+  });
+}
+
+// The watch's small font has printable ASCII and the degree sign only, so
+// accents are folded off ("é" -> "e") and anything else is dropped.
+function watchText(text, max) {
+  var s = String(text || '');
+  if (s.normalize) s = s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+  s = s.replace(/[^\x20-\x7e°]/g, '').replace(/\s+/g, ' ').trim();
+  return s.length > max ? s.slice(0, max) : s;
+}
+
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+// One reading as short text, from whichever shape the plugin offers.
+function readingText(payloads) {
+  if (!payloads) return '';
+  if (payloads.shortText && payloads.shortText.text) return payloads.shortText.text;
+  if (payloads.numericValue && typeof payloads.numericValue.value === 'number') {
+    var n = payloads.numericValue;
+    return Math.round(n.value) + (n.unit || '');
+  }
+  if (payloads.timestamp && typeof payloads.timestamp.value === 'number') {
+    var d = new Date(payloads.timestamp.value * 1000);
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  if (payloads.boolean) return payloads.boolean.value ? 'On' : 'Off';
+  return '';
+}
+
+var complSubs = [];
+var complPrefsSub = null;
+// What each slot last got; null = unknown, so the first text always goes out
+// (the watch may still hold an old one from storage).
+var complSent = [null, null, null];
+
+function sendCompl(slot, text) {
+  var t = watchText(text, COMPL_TEXT_MAX);
+  if (t === complSent[slot]) return;
+  complSent[slot] = t;
+  var msg = {};
+  msg[COMPL_KEYS[slot]] = t;
+  queueSend(msg);
+}
+
+function stopComplReadings() {
+  complSubs.forEach(function(sub) { if (sub) sub.unsubscribe(); });
+  complSubs = [];
+}
+
+// The user's preferred readings changed (or arrived): read the ones Demi shows.
+function onComplPrefs(envelope) {
+  stopComplReadings();
+  var instances = (envelope && envelope.instances) || [];
+  usedComplSlots().forEach(function(slot) {
+    var inst = instances[slot];
+    if (!inst) { sendCompl(slot, ''); return; }
+    var p = inst.properties || {};
+    var category = readingText(p.category);
+    var item = readingText(p.item);
+    var property = readingText(p.property);
+    var index = (p.index && p.index.numericValue) ? p.index.numericValue.value : 0;
+    console.log('complication ' + (slot + 1) + ': ' + category + '/' + item + '[' + index + '].' + property);
+    complSubs.push(Pebble.subscribeToSource({
+      category: category,
+      item: item,
+      properties: [property],
+      onData: function(env) {
+        var target = (env.instances || [])[index];
+        sendCompl(slot, readingText(target && target.properties[property]));
+      },
+      onError: function(err) {
+        // An error doesn't end the subscription; the next update may work.
+        console.log('complication ' + (slot + 1) + ' error: ' + err.code);
+      }
+    }));
+  });
+}
+
+function startComplications() {
+  if (complPrefsSub) { complPrefsSub.unsubscribe(); complPrefsSub = null; }
+  stopComplReadings();
+  var used = usedComplSlots();
+  // Slots no widget shows any more are cleared, so the watch drops their text.
+  for (var i = 0; i < COMPL_COUNT; i++) {
+    if (used.indexOf(i) === -1) sendCompl(i, '');
+  }
+  if (used.length === 0 || !hasPluginApi()) return;
+  complPrefsSub = Pebble.subscribeToSource({
+    category: 'preferences',
+    item: 'complications',
+    onData: onComplPrefs,
+    onError: function(err) { console.log('preferences/complications error: ' + err.code); }
+  });
+}
+
+// ---- now playing (music/track, built into the Android app) ----
+
+var musicSub = null;
+var musicLogged = false;
+var musicSent = null;
+var artSent = null;        // the pixels last sent, so a repeat isn't re-sent
+var MUSIC_ART_SIZE = 56;   // MUSIC_ART_SIZE in config.h
+
+// Album art only goes to colour watches: on the Pebble 2 Duo a 4-bit palette
+// would land on black or white anyway.
+function wantsArt() {
+  try {
+    var info = Pebble.getActiveWatchInfo && Pebble.getActiveWatchInfo();
+    return !(info && info.platform === 'flint');
+  } catch (e) {
+    return true;
+  }
+}
+
+/** Pebble's AppMessage carries bytes, so the bitmap travels as-is. */
+function bytesOf(base64) {
+  var binary = atob(base64);
+  var bytes = [];
+  for (var i = 0; i < binary.length; i++) bytes.push(binary.charCodeAt(i));
+  return bytes;
+}
+
+// The track's picture: a property named like art or a cover first, else the
+// first property offering an image (or a monochrome icon).
+function findArt(props) {
+  var names = Object.keys(props);
+  var preferred = names.filter(function(n) { return /art|cover|album|image/i.test(n); });
+  var order = preferred.concat(names);
+  for (var i = 0; i < order.length; i++) {
+    var p = props[order[i]];
+    var bmp = p && (p.image || p.icon);
+    if (bmp && bmp.pixels && bmp.width && bmp.height) return bmp;
+  }
+  return null;
+}
+
+function sendArt(bmp) {
+  var key = bmp ? bmp.pixels : '';
+  if (key === artSent) return;
+  artSent = key;
+  var msg = {};
+  if (!bmp || bmp.width > MUSIC_ART_SIZE || bmp.height > MUSIC_ART_SIZE) {
+    msg[keys.MUSIC_ART_W] = 0;
+  } else {
+    msg[keys.MUSIC_ART_W] = bmp.width;
+    msg[keys.MUSIC_ART_H] = bmp.height;
+    msg[keys.MUSIC_ART_PALETTE] = bytesOf(bmp.palette);
+    msg[keys.MUSIC_ART_PIXELS] = bytesOf(bmp.pixels);
+  }
+  queueSend(msg);
+}
+
+function firstText(props, names) {
+  for (var i = 0; i < names.length; i++) {
+    var t = readingText(props[names[i]]);
+    if (t) return t;
+  }
+  return '';
+}
+
+// Whether the track is playing; true when the plugin doesn't say.
+function isPlaying(props) {
+  var flag = props.playing || props.is_playing;
+  if (flag && flag.boolean) return !!flag.boolean.value;
+  var state = firstText(props, ['state', 'playback_state', 'status']).toLowerCase();
+  if (state) return state.indexOf('play') !== -1 && state.indexOf('pause') === -1;
+  return true;
+}
+
+function sendMusic(title, artist) {
+  // Titles go out unfolded: the watch shows them in a system font that has
+  // accents. Only the length is limited, by characters as a rough byte cap.
+  var t = String(title || '').slice(0, MUSIC_TEXT_MAX);
+  var a = String(artist || '').slice(0, MUSIC_TEXT_MAX);
+  var key = t + '\n' + a;
+  if (key === musicSent) return;
+  musicSent = key;
+  var msg = {};
+  msg[keys.MUSIC_TITLE] = t;
+  msg[keys.MUSIC_ARTIST] = a;
+  queueSend(msg);
+}
+
+function onMusic(envelope) {
+  var inst = ((envelope && envelope.instances) || [])[0];
+  var props = (inst && inst.properties) || {};
+  if (!musicLogged) {
+    // The property names of music/track aren't documented yet; log what the
+    // phone offers once, so a mismatch shows up in `pebble logs`.
+    musicLogged = true;
+    console.log('music/track properties: ' + Object.keys(props).map(function(n) {
+      return n + '(' + Object.keys(props[n] || {}).join('/') + ')';
+    }).join(', '));
+  }
+  if (!inst || !isPlaying(props)) { sendMusic('', ''); sendArt(null); return; }
+  sendMusic(firstText(props, ['title', 'track', 'name', 'song']),
+            firstText(props, ['artist', 'album_artist', 'author']));
+  sendArt(wantsArt() ? findArt(props) : null);
+}
+
+function startMusic() {
+  if (musicSub) { musicSub.unsubscribe(); musicSub = null; }
+  if (parseInt(claySetting('TAP_MODE'), 10) !== TAP_MUSIC || !hasPluginApi()) return;
+  console.log('subscribing to music/track');
+  var request = {
+    category: 'music',
+    item: 'track',
+    onData: onMusic,
+    onError: function(err) {
+      // PLUGIN_UNAVAILABLE on iOS, PERMISSION_DENIED until ReadMusic is allowed.
+      console.log('music/track error: ' + err.code);
+      sendMusic('', '');
+      sendArt(null);
+    }
+  };
+  // Bitmaps are only produced when asked for, at the size asked.
+  if (wantsArt()) request.iconPixelSize = { w: MUSIC_ART_SIZE, h: MUSIC_ART_SIZE };
+  musicSub = Pebble.subscribeToSource(request);
+}
+
+// ---- weather (weather/location, the Pebble app's own weather) ----
+//
+// The Pebble app already fetches the weather for the user's locations, from
+// the provider they chose; reading it here keeps Demi in step with the watch's
+// weather app and saves a request. Open-Meteo stays as the fallback: on an
+// older Pebble app, or when the plugin says nothing for WEATHER_REFRESH_MS,
+// maybeFetchWeather() finds lastWeather stale and fetches it as before.
+
+var weatherSub = null;
+var weatherLast = null;    // the last plugin reading, to resend on a unit change
+var weatherSent = null;
+
+// condition_code -> Demi's condition (0 sun .. 6 heavy snow, as condFromWMO).
+var CONDITION_CODES = {
+  sun: 0, partly_cloudy: 1, cloudy: 2, light_rain: 3, heavy_rain: 4,
+  light_snow: 5, heavy_snow: 6, rain_and_snow: 5
+};
+
+// When the provider leaves condition_code out (seen on the user's phone with
+// the built-in plugin), the condition's text still says it: match it in the
+// languages Demi speaks. Order matters: "partly cloudy" before "cloudy", snow
+// before rain so "rain and snow" counts as snow.
+var CONDITION_WORDS = [
+  [/partly|partial|gedeeltelijk|half|partiel|teilweise|parcial|intervals|wolkig met/i, 1],
+  [/heavy snow|blizzard|zware sneeuw|forte neige|starker schnee|nevada/i, 6],
+  [/snow|sleet|sneeuw|neige|schnee|nieve|ijzel|hagel|hail/i, 5],
+  [/heavy|storm|thunder|onweer|orage|gewitter|tormenta|shower|bui|averse|schauer|chubasco/i, 4],
+  [/drizzle|light rain|motregen|bruine|niesel|llovizna|rain|regen|pluie|lluvia/i, 3],
+  [/cloud|overcast|fog|mist|bewolkt|mist|nuage|couvert|brouillard|wolk|bedeckt|nebel|nubla|niebla/i, 2],
+  [/sun|clear|fair|zon|helder|soleil|clair|sonn|klar|sol|despejado/i, 0]
+];
+
+function conditionFrom(props) {
+  var code = readingText(props.condition_code);
+  if (CONDITION_CODES.hasOwnProperty(code)) return CONDITION_CODES[code];
+  var text = (props.condition && props.condition.longText && props.condition.longText.text) ||
+             readingText(props.condition);
+  for (var i = 0; i < CONDITION_WORDS.length; i++) {
+    if (CONDITION_WORDS[i][0].test(text)) return CONDITION_WORDS[i][1];
+  }
+  return 2;   // nothing to go on: cloudy, as condFromWMO's fallback
+}
+
+// Minutes since local midnight for an epoch-seconds timestamp payload.
+function minutesOfDay(payloads) {
+  var ts = payloads && payloads.timestamp;
+  if (!ts || typeof ts.value !== 'number') return null;
+  var d = new Date(ts.value * 1000);
+  return d.getHours() * 60 + d.getMinutes();
+}
+
+// The plugin's temperature in the unit Demi is set to, whatever unit the
+// Pebble app uses.
+function temperatureIn(payloads, fahrenheit) {
+  var n = payloads && payloads.numericValue;
+  if (!n || typeof n.value !== 'number') return null;
+  var isF = /F/.test(n.unit || '');
+  var v = n.value;
+  if (fahrenheit && !isF) v = v * 9 / 5 + 32;
+  if (!fahrenheit && isF) v = (v - 32) * 5 / 9;
+  return Math.round(v);
+}
+
+function sendPluginWeather() {
+  if (!weatherLast) return;
+  var p = weatherLast;
+  var temp = temperatureIn(p.temperature, tempUnit() === 'fahrenheit');
+  if (temp === null) return;
+  var cond = conditionFrom(p);
+  var msg = {};
+  msg[keys.WEATHER_TEMP] = temp;
+  msg[keys.WEATHER_COND] = cond;
+  var rise = minutesOfDay(p.sunrise);
+  var set = minutesOfDay(p.sunset);
+  if (rise !== null && set !== null) {   // a pair or nothing, as with Open-Meteo
+    msg[keys.SUN_RISE] = rise;
+    msg[keys.SUN_SET] = set;
+  }
+  // Counted as fresh even when unchanged, so the fallback stays quiet.
+  localStorage.setItem('lastWeather', String(Date.now()));
+  var key = JSON.stringify(msg);
+  if (key === weatherSent) return;
+  weatherSent = key;
+  console.log('weather (plugin): ' + temp + ', condition ' + cond + ' from "' +
+              (readingText(p.condition_code) || readingText(p.condition)) + '"');
+  queueSend(msg);
+}
+
+function startWeather() {
+  if (weatherSub) { weatherSub.unsubscribe(); weatherSub = null; }
+  weatherSub = Pebble.subscribeToSource({
+    category: 'weather',
+    item: 'location',
+    properties: ['temperature', 'condition_code', 'condition', 'sunrise', 'sunset'],
+    limit: 1,   // the user's first weather location
+    onData: function(env) {
+      var inst = ((env && env.instances) || [])[0];
+      if (!inst) return;
+      weatherLast = inst.properties || {};
+      sendPluginWeather();
+    },
+    onError: function(err) {
+      // Not fatal: the subscription carries on, and Open-Meteo covers the gap.
+      console.log('weather/location error: ' + err.code);
+    }
+  });
+}
+
+// After a settings change: the plugin's reading again in the new unit, or a
+// fresh Open-Meteo fetch when there is no plugin reading.
+function refreshWeather() {
+  if (weatherLast) {
+    weatherSent = null;
+    sendPluginWeather();
+  } else {
+    fetchWeather();
+  }
+}
+
+function startPlugins() {
+  if (!hasPluginApi()) {
+    console.log('no plugin API: Pebble app 2.0.0 or later is needed for complications and music');
+  }
+  startComplications();
+  startMusic();
+}
+
 // On launch: fetch weather + custom metric and start the periodic refresh checks.
 Pebble.addEventListener('ready', function() {
-  fetchWeather();
+  if (hasPluginApi()) {
+    // Give the Pebble app's weather a moment to answer; if it doesn't, the
+    // usual Open-Meteo fetch follows.
+    startWeather();
+    setTimeout(maybeFetchWeather, 20 * 1000);
+  } else {
+    fetchWeather();
+  }
   fetchCustom();
   setInterval(maybeFetchWeather, 5 * 60 * 1000);
   setInterval(maybeFetchCustom, 60 * 1000);  // must be <= CUSTOM_REFRESH_MS or the check itself becomes the bottleneck
+  startPlugins();
 });
 
 // Coerces a Clay select (returned as a string) to an int. A missing or
@@ -305,9 +727,22 @@ Pebble.addEventListener('webviewclosed', function(e) {
 
   Pebble.sendAppMessage(dict,
     function() {
-      fetchWeather();  // re-fetch so unit change takes effect
+      refreshWeather();  // so a unit change takes effect
       if (customUrl) { fetchCustom(); }  // re-fetch so a new/changed url takes effect
+      // Slots or the shake may have changed what Demi needs from plugins.
+      complSent = [null, null, null];
+      musicSent = null;
+      artSent = null;
+      startPlugins();
     },
-    function() { console.log('settings send failed'); }
+    function() {
+      console.log('settings send failed');
+      // The settings are saved on the phone either way, so what Demi needs
+      // from plugins follows them even when the watch missed this message.
+      complSent = [null, null, null];
+      musicSent = null;
+      artSent = null;
+      startPlugins();
+    }
   );
 });
